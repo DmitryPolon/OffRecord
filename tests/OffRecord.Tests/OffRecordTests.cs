@@ -4,6 +4,16 @@ using OffRecord.Infrastructure;
 
 namespace OffRecord.Tests;
 
+public class PathTests
+{
+    [Fact]
+    public void Windows_keeps_the_file_under_D_Code_when_that_drive_exists()
+    {
+        Assert.Equal(@"D:\Code\Code\OffRecord", OffRecordPaths.ResolveHome(null, windowsDriveReady: true, fallback: @"C:\Users\ada\AppData\Local\OffRecord"));
+        Assert.Equal(@"C:\Users\ada\AppData\Local\OffRecord", OffRecordPaths.ResolveHome(null, windowsDriveReady: false, fallback: @"C:\Users\ada\AppData\Local\OffRecord"));
+    }
+}
+
 public class ScheduleMathTests
 {
     [Fact]

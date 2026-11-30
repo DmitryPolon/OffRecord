@@ -13,14 +13,28 @@ namespace OffRecord.Infrastructure;
 
 public static class OffRecordPaths
 {
+    public const string WindowsHome = @"D:\Code\Code\OffRecord";
+
     public static string ResolveHome()
     {
-        var configured = Environment.GetEnvironmentVariable("OFFRECORD_HOME");
+        return ResolveHome(
+            Environment.GetEnvironmentVariable("OFFRECORD_HOME"),
+            OperatingSystem.IsWindows() && Directory.Exists(@"D:\"),
+            LocalFallback());
+    }
+
+    public static string ResolveHome(string? configured, bool windowsDriveReady, string fallback)
+    {
         if (!string.IsNullOrWhiteSpace(configured))
         {
             return Path.GetFullPath(configured);
         }
 
+        return windowsDriveReady ? WindowsHome : fallback;
+    }
+
+    private static string LocalFallback()
+    {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(root))
         {
