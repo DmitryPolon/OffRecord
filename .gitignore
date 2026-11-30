@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.db
+*.db-*
+secret.key
+outbox/
+TestResults/
+.idea/

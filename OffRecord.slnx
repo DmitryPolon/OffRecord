@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OffRecord.Api/OffRecord.Api.csproj" />
+    <Project Path="src/OffRecord.Application/OffRecord.Application.csproj" />
+    <Project Path="src/OffRecord.Domain/OffRecord.Domain.csproj" />
+    <Project Path="src/OffRecord.Infrastructure/OffRecord.Infrastructure.csproj" />
+    <Project Path="src/OffRecord.Windows/OffRecord.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OffRecord.Tests/OffRecord.Tests.csproj" />
+  </Folder>
+</Solution>

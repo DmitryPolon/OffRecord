@@ -1,0 +1,647 @@
+using OffRecord.Domain;
+
+namespace OffRecord.Application;
+
+public sealed record PersonInput(
+    string FirstName,
+    string LastName,
+    IReadOnlyList<string> Emails,
+    string? Address,
+    string? City,
+    string? Region,
+    string? PostalCode,
+    string? Country,
+    string? Phone,
+    DateOnly? DateOfBirth,
+    string? Letter);
+
+public sealed record FindingInput(string BrokerId, string Result);
+
+public sealed record ScheduleInput(bool Enabled, DateOnly? StartDate, string? Frequency);
+
+public sealed record MailInput(
+    string Host,
+    int Port,
+    string Username,
+    string From,
+    string? Password,
+    bool Armed,
+    string Delivery);
+
+public sealed record BrokerInput(
+    string Name,
+    string Email,
+    string? Website,
+    string? OptOutUrl,
+    string? Region,
+    string? Category);
+
+public sealed class PeopleService(IOffRecordDatabase database)
+{
+    public IReadOnlyList<Person> List() => database.ListPeople();
+
+    public Person Get(Guid id) => database.FindPerson(id) ?? throw new AppException("That person is not on file.", 404);
+
+    public Person Save(Guid? id, PersonInput input)
+    {
+        var first = Require(input.FirstName, "First name");
+        var last = Require(input.LastName, "Last name");
+        MailSafety.RequireHeader(first, "First name");
+        MailSafety.RequireHeader(last, "Last name");
+        var emails = (input.Emails ?? [])
+            .Select(email => email.Trim())
+            .Where(email => email.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (emails.Count == 0)
+        {
+            throw new AppException("Add at least one email address.");
+        }
+
+        foreach (var email in emails)
+        {
+            MailSafety.RequireAddress(email, "Email address");
+        }
+
+        CheckOptional(input.Address, "Street address");
+        CheckOptional(input.City, "City");
+        CheckOptional(input.Region, "State or region");
+        CheckOptional(input.PostalCode, "Postal code");
+        CheckOptional(input.Country, "Country");
+        CheckOptional(input.Phone, "Phone");
+
+        var person = new Person
+        {
+            Id = id ?? Guid.NewGuid(),
+            FirstName = first,
+            LastName = last,
+            Emails = emails,
+            Address = Blank(input.Address),
+            City = Blank(input.City),
+            Region = Blank(input.Region),
+            PostalCode = Blank(input.PostalCode),
+            Country = Blank(input.Country),
+            Phone = Blank(input.Phone),
+            DateOfBirth = input.DateOfBirth,
+            Letter = Parsing.LetterKind(input.Letter),
+        };
+        if (id is not null && database.FindPerson(id.Value) is null)
+        {
+            throw new AppException("That person is not on file.", 404);
+        }
+
+        database.SavePerson(person);
+        return person;
+    }
+
+    public void Delete(Guid id)
+    {
+        if (database.FindPerson(id) is null)
+        {
+            throw new AppException("That person is not on file.", 404);
+        }
+
+        database.DeletePerson(id);
+    }
+
+    private static string Require(string? value, string field)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new AppException($"{field} is required.");
+        }
+
+        return value.Trim();
+    }
+
+    private static void CheckOptional(string? value, string field)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            MailSafety.RequireHeader(value, field);
+        }
+    }
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}
+
+public sealed class BrokerService(IOffRecordDatabase database)
+{
+    public IReadOnlyList<Broker> List() => database.ListBrokers();
+
+    public Broker Add(BrokerInput input)
+    {
+        var name = input.Name?.Trim() ?? "";
+        MailSafety.RequireHeader(name, "Broker name");
+        MailSafety.RequireAddress(input.Email?.Trim() ?? "", "Broker email");
+        var id = Slug(name);
+        if (database.FindBroker(id) is not null)
+        {
+            id = $"{id}-{Guid.NewGuid():N}"[..Math.Min(48, id.Length + 9)];
+        }
+
+        var broker = new Broker
+        {
+            Id = id,
+            Name = name,
+            Email = input.Email!.Trim(),
+            Website = MailSafety.CleanHttpUrl(input.Website),
+            OptOutUrl = MailSafety.CleanHttpUrl(input.OptOutUrl),
+            Region = string.IsNullOrWhiteSpace(input.Region) ? "us" : input.Region.Trim().ToLowerInvariant(),
+            Category = string.IsNullOrWhiteSpace(input.Category) ? "custom" : input.Category.Trim().ToLowerInvariant(),
+            Custom = true,
+        };
+        database.AddBroker(broker);
+        return broker;
+    }
+
+    private static string Slug(string name)
+    {
+        var chars = name.ToLowerInvariant().Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray();
+        var slug = new string(chars).Trim('-');
+        while (slug.Contains("--", StringComparison.Ordinal))
+        {
+            slug = slug.Replace("--", "-", StringComparison.Ordinal);
+        }
+
+        return string.IsNullOrEmpty(slug) ? "broker" : slug;
+    }
+}
+
+public sealed class ReportService(IOffRecordDatabase database, IClock clock)
+{
+    public SearchReport FileManual(Guid personId, IReadOnlyList<FindingInput> findings)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        var report = new SearchReport
+        {
+            Id = Guid.NewGuid(),
+            PersonId = personId,
+            SearchedAt = clock.UtcNow,
+            SlotDate = null,
+            Trigger = ReportTrigger.Manual,
+            Findings = Normalize(findings),
+        };
+        database.SaveReport(report);
+        return report;
+    }
+
+    public SearchReport FileScheduled(Guid personId, DateOnly slot)
+    {
+        var previous = database.LatestReport(personId);
+        var findings = previous?.Findings
+            .Where(finding => finding.Result != FindingResult.NotChecked)
+            .ToList() ?? [];
+        var report = new SearchReport
+        {
+            Id = Guid.NewGuid(),
+            PersonId = personId,
+            SearchedAt = clock.UtcNow,
+            SlotDate = slot,
+            Trigger = ReportTrigger.Scheduled,
+            Findings = findings,
+        };
+        database.SaveReport(report);
+        return report;
+    }
+
+    public SearchReport Get(Guid id) => database.FindReport(id) ?? throw new AppException("That report is not on file.", 404);
+
+    public IReadOnlyList<SearchReport> List(Guid personId)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        return database.ListReports(personId);
+    }
+
+    private IReadOnlyList<SearchFinding> Normalize(IReadOnlyList<FindingInput> findings)
+    {
+        var brokers = database.ListBrokers().Select(broker => broker.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<SearchFinding>();
+        foreach (var finding in findings)
+        {
+            var id = finding.BrokerId?.Trim() ?? "";
+            if (!brokers.Contains(id))
+            {
+                throw new AppException($"Unknown broker '{id}'.");
+            }
+
+            if (!seen.Add(id))
+            {
+                continue;
+            }
+
+            var result = Parsing.Finding(finding.Result);
+            if (result == FindingResult.NotChecked)
+            {
+                continue;
+            }
+
+            list.Add(new SearchFinding { BrokerId = id, Result = result });
+        }
+
+        return list;
+    }
+}
+
+public sealed record LetterPreview(string BrokerId, string BrokerName, string To, string From, string ReplyTo, string Subject, string Body);
+
+public sealed record RemovalBatch(int Recorded, int Sent, int Outbox, int Failed, IReadOnlyList<RemovalRequest> Removals);
+
+public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatcher dispatcher)
+{
+    public const int MaxPerReport = 100;
+    public TimeSpan Gap { get; init; } = TimeSpan.FromSeconds(2);
+
+    public IReadOnlyList<LetterPreview> Preview(Guid reportId)
+    {
+        var (person, report, listed) = Load(reportId);
+        var from = FromAddress();
+        return listed.Select(broker =>
+        {
+            var letter = LetterComposer.Compose(person, broker, from);
+            return new LetterPreview(broker.Id, broker.Name, letter.To, letter.From, letter.ReplyTo, letter.Subject, letter.Body);
+        }).ToList();
+    }
+
+    public async Task<RemovalBatch> SendAsync(Guid reportId, bool again, CancellationToken cancellationToken)
+    {
+        if (!again && database.ReportHasRemovals(reportId))
+        {
+            throw new AppException("Removal requests for this report are already logged. Run a new report before sending again.");
+        }
+
+        var (person, report, listed) = Load(reportId);
+        if (listed.Count > MaxPerReport)
+        {
+            throw new AppException($"This report has {listed.Count} listed brokers. Mark at most {MaxPerReport} before sending.");
+        }
+
+        var settings = database.GetMailSettings();
+        if (settings.Delivery == DeliveryMode.Smtp && !settings.Armed)
+        {
+            throw new AppException("Sending is off. Arm it on the Mail page, or switch delivery to the outbox to record letters without mailing them.");
+        }
+
+        var from = FromAddress();
+        var saved = new List<RemovalRequest>();
+        var sent = 0;
+        var outbox = 0;
+        var failed = 0;
+        for (var index = 0; index < listed.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (index > 0 && Gap > TimeSpan.Zero)
+            {
+                await Task.Delay(Gap, cancellationToken);
+            }
+
+            var broker = listed[index];
+            ComposedLetter letter;
+            try
+            {
+                letter = LetterComposer.Compose(person, broker, from);
+            }
+            catch (InvalidOperationException exception)
+            {
+                saved.Add(Store(person, report, broker, new ComposedLetter(broker.Email, from, person.Emails[0], "(not sent)", ""), RemovalStatus.Failed, exception.Message));
+                failed++;
+                continue;
+            }
+
+            try
+            {
+                var result = await dispatcher.DispatchAsync(letter, cancellationToken);
+                var status = result.Outcome == DispatchOutcome.Sent ? RemovalStatus.Sent : RemovalStatus.SavedToOutbox;
+                saved.Add(Store(person, report, broker, letter, status, null));
+                if (status == RemovalStatus.Sent)
+                {
+                    sent++;
+                }
+                else
+                {
+                    outbox++;
+                }
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                saved.Add(Store(person, report, broker, letter, RemovalStatus.Failed, SafeError(exception)));
+                failed++;
+            }
+        }
+
+        return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
+    }
+
+    public RemovalRequest Get(Guid id) => database.FindRemoval(id) ?? throw new AppException("That letter is not on file.", 404);
+
+    public IReadOnlyList<RemovalRequest> ListForPerson(Guid personId) => database.ListRemovals(personId, null);
+
+    public IReadOnlyList<RemovalRequest> ListForReport(Guid reportId) => database.ListRemovals(null, reportId);
+
+    private (Person Person, SearchReport Report, IReadOnlyList<Broker> Listed) Load(Guid reportId)
+    {
+        var report = database.FindReport(reportId) ?? throw new AppException("That report is not on file.", 404);
+        var person = database.FindPerson(report.PersonId) ?? throw new AppException("That person is not on file.", 404);
+        var listedIds = report.Listed.Select(finding => finding.BrokerId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var listed = database.ListBrokers().Where(broker => listedIds.Contains(broker.Id)).ToList();
+        return (person, report, listed);
+    }
+
+    private string FromAddress()
+    {
+        var settings = database.GetMailSettings();
+        var from = string.IsNullOrWhiteSpace(settings.From) ? settings.Username : settings.From;
+        if (string.IsNullOrWhiteSpace(from))
+        {
+            from = "outbox@offrecord.local";
+        }
+
+        MailSafety.RequireAddress(from, "From address");
+        return from;
+    }
+
+    private RemovalRequest Store(Person person, SearchReport report, Broker broker, ComposedLetter letter, RemovalStatus status, string? error)
+    {
+        var request = new RemovalRequest
+        {
+            Id = Guid.NewGuid(),
+            PersonId = person.Id,
+            ReportId = report.Id,
+            BrokerId = broker.Id,
+            BrokerName = broker.Name,
+            CreatedAt = DateTimeOffset.UtcNow,
+            To = letter.To,
+            From = letter.From,
+            ReplyTo = letter.ReplyTo,
+            Subject = letter.Subject,
+            Body = letter.Body,
+            Status = status,
+            Error = error,
+        };
+        database.SaveRemoval(request);
+        return request;
+    }
+
+    private static string SafeError(Exception exception)
+    {
+        var message = exception.Message ?? "The message was not accepted.";
+        return message.Length > 300 ? message[..300] : message;
+    }
+}
+
+public sealed class ScheduleService(IOffRecordDatabase database, IClock clock, ReportService reports, RemovalService removals)
+{
+    public ReRunSchedule Get(Guid personId)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        return database.GetSchedule(personId);
+    }
+
+    public (ReRunSchedule Schedule, DateOnly? Next) Save(Guid personId, ScheduleInput input)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        var frequency = Parsing.Frequency(input.Frequency);
+        if (input.Enabled)
+        {
+            if (input.StartDate is null || frequency is null)
+            {
+                throw new AppException("Choose a start date and a frequency before turning re-runs on.");
+            }
+        }
+
+        var schedule = new ReRunSchedule
+        {
+            PersonId = personId,
+            Enabled = input.Enabled,
+            StartDate = input.StartDate,
+            Frequency = frequency,
+        };
+        database.SaveSchedule(schedule);
+        var row = database.ListSchedules().First(item => item.Person.Id == personId);
+        return (schedule, ScheduleMath.NextRun(schedule, clock.Today, row.LastSlot));
+    }
+
+    public async Task<int> RunDueAsync(CancellationToken cancellationToken)
+    {
+        var ran = 0;
+        foreach (var row in database.ListSchedules())
+        {
+            var due = ScheduleMath.DueSlot(row.Schedule, clock.Today, row.LastSlot);
+            if (due is null)
+            {
+                continue;
+            }
+
+            var report = reports.FileScheduled(row.Person.Id, due.Value);
+            var settings = database.GetMailSettings();
+            if (settings.Armed && settings.Delivery == DeliveryMode.Smtp && report.Listed.Any())
+            {
+                await removals.SendAsync(report.Id, again: false, cancellationToken);
+            }
+
+            ran++;
+        }
+
+        return ran;
+    }
+}
+
+public sealed class MailService(IOffRecordDatabase database, ISecretProtector protector)
+{
+    public MailSettings Get() => database.GetMailSettings();
+
+    public MailSettings Save(MailInput input)
+    {
+        if (input.Port is < 1 or > 65535)
+        {
+            throw new AppException("Port must be between 1 and 65535.");
+        }
+
+        var current = database.GetMailSettings();
+        var delivery = Parsing.Delivery(input.Delivery);
+        string? protectedPassword = current.ProtectedPassword;
+        if (!string.IsNullOrEmpty(input.Password))
+        {
+            protectedPassword = protector.Protect(input.Password);
+        }
+
+        var from = input.From?.Trim() ?? "";
+        var username = input.Username?.Trim() ?? "";
+        var host = input.Host?.Trim() ?? "";
+        if (from.Length > 0)
+        {
+            MailSafety.RequireAddress(from, "From address");
+        }
+
+        if (username.Length > 0 && username.Contains('@'))
+        {
+            MailSafety.RequireAddress(username, "Username");
+        }
+
+        if (input.Armed)
+        {
+            if (delivery != DeliveryMode.Smtp)
+            {
+                throw new AppException("Arm sending only when delivery is SMTP.");
+            }
+
+            if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(from) || string.IsNullOrEmpty(protectedPassword))
+            {
+                throw new AppException("Host, username, from address, and an app password are required before sending is armed.");
+            }
+        }
+
+        var settings = new MailSettings
+        {
+            Host = host,
+            Port = input.Port,
+            Username = username,
+            From = from,
+            ProtectedPassword = protectedPassword,
+            Armed = input.Armed,
+            Delivery = delivery,
+        };
+        database.SaveMailSettings(settings);
+        return settings;
+    }
+}
+
+public static class PrivacyDesk
+{
+    public static readonly IReadOnlyList<(string Id, string Name, string Url, string Note)> Bureaus =
+    [
+        ("equifax", "Equifax", "https://www.equifax.com/personal/credit-report-services/credit-freeze/", "Place or lift a security freeze."),
+        ("experian", "Experian", "https://www.experian.com/freeze/center.html", "Place or lift a security freeze."),
+        ("transunion", "TransUnion", "https://www.transunion.com/credit-freeze", "Place or lift a security freeze."),
+        ("innovis", "Innovis", "https://www.innovis.com/securityFreeze/index", "The fourth bureau. Freeze it too."),
+        ("chexsystems", "ChexSystems", "https://www.chexsystems.com/security-freeze/place-freeze", "Freeze reports used to open bank accounts."),
+        ("annualcreditreport", "AnnualCreditReport.com", "https://www.annualcreditreport.com/", "The official free weekly credit reports."),
+    ];
+
+    public const string ResultsAboutYou = "https://myactivity.google.com/results-about-you";
+    public const string ResultsHelp = "https://support.google.com/websearch/answer/12719076";
+}
+
+public sealed class PrivacyService(IOffRecordDatabase database, IClock clock)
+{
+    public IReadOnlyList<FreezeNote> Freezes(Guid personId)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        var saved = database.GetFreezes(personId).ToDictionary(note => note.Bureau, StringComparer.OrdinalIgnoreCase);
+        return PrivacyDesk.Bureaus.Select(bureau => saved.TryGetValue(bureau.Id, out var note)
+            ? note
+            : new FreezeNote { Bureau = bureau.Id, Status = FreezeStatus.NotYet }).ToList();
+    }
+
+    public FreezeNote SaveFreeze(Guid personId, string bureau, string status, DateOnly? notedOn)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        if (PrivacyDesk.Bureaus.All(item => !item.Id.Equals(bureau, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new AppException("Unknown bureau.");
+        }
+
+        var note = new FreezeNote
+        {
+            Bureau = bureau.ToLowerInvariant(),
+            Status = Parsing.Freeze(status),
+            NotedOn = notedOn ?? clock.Today,
+        };
+        database.SaveFreeze(personId, note);
+        return note;
+    }
+
+    public IReadOnlyList<TrackedResult> Results(Guid personId)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        return database.ListTrackedResults(personId);
+    }
+
+    public TrackedResult AddResult(Guid personId, string url, string status)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        var clean = MailSafety.CleanHttpUrl(url) ?? throw new AppException("Paste an http or https link.");
+        var normalized = (status ?? "").Trim().ToLowerInvariant();
+        if (normalized is not ("requested" or "removed"))
+        {
+            throw new AppException("Mark a result as requested or removed.");
+        }
+
+        var result = new TrackedResult
+        {
+            Id = Guid.NewGuid(),
+            Url = clean,
+            Status = normalized,
+            NotedOn = clock.Today,
+        };
+        database.AddTrackedResult(personId, result);
+        return result;
+    }
+}
+
+public sealed record DeskPerson(
+    Person Person,
+    DateTimeOffset? LastReportAt,
+    int ListedCount,
+    bool ScheduleEnabled,
+    string? Frequency,
+    DateOnly? NextRun);
+
+public sealed class DashboardService(IOffRecordDatabase database, IClock clock)
+{
+    public IReadOnlyList<DeskPerson> People()
+    {
+        return database.ListSchedules().Select(row =>
+        {
+            var latest = database.LatestReport(row.Person.Id);
+            return new DeskPerson(
+                row.Person,
+                latest?.SearchedAt,
+                latest?.Listed.Count() ?? 0,
+                row.Schedule.Enabled,
+                Parsing.FrequencyName(row.Schedule.Frequency),
+                ScheduleMath.NextRun(row.Schedule, clock.Today, row.LastSlot));
+        }).ToList();
+    }
+}
+
+public sealed record BrokerHistory(
+    Broker Broker,
+    IReadOnlyList<(Guid ReportId, DateTimeOffset SearchedAt, FindingResult Result)> Results,
+    RemovalRequest? LastRemoval);
+
+public sealed class CaseFileService(IOffRecordDatabase database)
+{
+    public IReadOnlyList<BrokerHistory> History(Guid personId)
+    {
+        _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        var reports = database.ListReports(personId);
+        var removals = database.ListRemovals(personId, null);
+        var brokers = database.ListBrokers().ToDictionary(broker => broker.Id, StringComparer.OrdinalIgnoreCase);
+        var ids = reports.SelectMany(report => report.Findings.Select(finding => finding.BrokerId))
+            .Concat(removals.Select(removal => removal.BrokerId))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var rows = new List<BrokerHistory>();
+        foreach (var id in ids)
+        {
+            if (!brokers.TryGetValue(id, out var broker))
+            {
+                continue;
+            }
+
+            var results = reports
+                .Select(report => (report, finding: report.Findings.FirstOrDefault(item => item.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase))))
+                .Where(pair => pair.finding is not null)
+                .Select(pair => (pair.report.Id, pair.report.SearchedAt, pair.finding!.Result))
+                .ToList();
+            var last = removals.Where(removal => removal.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(removal => removal.CreatedAt)
+                .FirstOrDefault();
+            rows.Add(new BrokerHistory(broker, results, last));
+        }
+
+        return rows.OrderBy(row => row.Broker.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+}

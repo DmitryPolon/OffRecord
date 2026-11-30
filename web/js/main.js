@@ -1,0 +1,492 @@
+import { api } from "./api.js";
+
+const main = document.querySelector("#main");
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "htmlFor") node.htmlFor = value;
+    else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, String(value));
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function when(value) {
+  if (!value) return "Not yet";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function day(value) {
+  if (!value) return "Not set";
+  const [year, month, date] = String(value).slice(0, 10).split("-").map(Number);
+  if (!year) return String(value);
+  return new Date(year, month - 1, date).toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+function frequencyLabel(value) {
+  return {
+    weekly: "Weekly",
+    biweekly: "Every 2 weeks",
+    twice_a_month: "Twice a month",
+    monthly: "Monthly",
+    quarterly: "Every 3 months",
+  }[value] || "Off";
+}
+
+function statusPill(status) {
+  const map = {
+    sent: ["Sent", "clear"],
+    saved_to_outbox: ["Saved in the outbox", "warn"],
+    failed: ["Failed", "listed"],
+    listed: ["Listed", "listed"],
+    not_listed: ["Not listed", "clear"],
+    frozen: ["Frozen", "clear"],
+    checked: ["Checked", "warn"],
+    not_yet: ["Not yet", "idle"],
+    requested: ["Removal requested", "warn"],
+    removed: ["Removed from search", "clear"],
+  };
+  const [label, kind] = map[status] || [status, "idle"];
+  return el("span", { class: `pill ${kind}` }, label);
+}
+
+function banner(text, kind) {
+  return el("div", { class: `banner ${kind || ""}` }, text);
+}
+
+function field(label, control) {
+  return el("label", {}, label, control);
+}
+
+function input(name, value, type = "text") {
+  return el("input", { name, type, value: value ?? "" });
+}
+
+async function render() {
+  const route = location.hash.replace(/^#/, "") || "/";
+  main.replaceChildren(el("p", { class: "meta" }, "Loading…"));
+  try {
+    if (route === "/") await viewDesk();
+    else if (route === "/people/new") viewPersonForm(null);
+    else if (route === "/brokers") await viewBrokers();
+    else if (route === "/mail") await viewMail();
+    else if (/^\/people\/[0-9a-f-]+$/i.test(route)) await viewPerson(route.split("/")[2]);
+    else if (/^\/people\/[0-9a-f-]+\/report$/i.test(route)) await viewNewReport(route.split("/")[2]);
+    else if (/^\/reports\/[0-9a-f-]+$/i.test(route)) await viewReport(route.split("/")[2]);
+    else if (/^\/removals\/[0-9a-f-]+$/i.test(route)) await viewLetter(route.split("/")[2]);
+    else main.replaceChildren(banner("That page is not part of OffRecord.", "error"));
+  } catch (error) {
+    main.replaceChildren(banner(error.message, "error"));
+  }
+}
+
+async function viewDesk() {
+  const desk = await api("/api/dashboard");
+  const cards = desk.people.length
+    ? el("div", { class: "grid" }, desk.people.map((person) => el("article", { class: "card" },
+        el("h3", {}, person.fullName),
+        el("p", { class: "meta" }, person.emails.join(", ")),
+        el("p", {}, `Last report: ${when(person.lastReportAt)}`),
+        el("p", {}, person.listedCount
+          ? `${person.listedCount} broker${person.listedCount === 1 ? "" : "s"} still marked listed`
+          : "No brokers marked listed"),
+        el("p", { class: "meta" }, person.scheduleEnabled
+          ? `Re-runs ${frequencyLabel(person.frequency).toLowerCase()} · next ${day(person.nextRun)}`
+          : "Automatic re-runs are off"),
+        el("a", { class: "btn", href: `#/people/${person.id}` }, "Open file"))))
+    : el("div", { class: "panel" },
+        el("h2", {}, "No one is on file yet"),
+        el("p", {}, "Add each person whose listings you want to track. A report is the dated list of brokers you have actually seen them on."),
+        el("a", { class: "btn", href: "#/people/new" }, "Add a person"));
+
+  main.replaceChildren(
+    el("h1", {}, "Desk"),
+    el("p", { class: "lede" }, "Run a report when you have checked the brokers. Turn on a re-run if you want that report filed again on a date you choose. Letters stay in the file, so you can see whether a later report still lists the person."),
+    desk.armed
+      ? banner("Sending is armed. A re-run will email brokers that are still marked listed.")
+      : banner(`Sending is off. Removal requests are recorded ${desk.delivery === "outbox" ? "in the local outbox" : "only after you arm SMTP"}.`),
+    el("p", { class: "meta" }, `${desk.brokerCount} brokers in the local catalog. Data stays in ${desk.dataDirectory}.`),
+    cards,
+  );
+}
+
+function viewPersonForm(person) {
+  const form = el("form", { class: "panel stack" },
+    el("div", { class: "fields" },
+      field("First name", input("firstName", person?.firstName)),
+      field("Last name", input("lastName", person?.lastName)),
+      field("Email addresses, one per line", el("textarea", { name: "emails" }, (person?.emails || []).join("\n"))),
+      field("Street address", input("address", person?.address)),
+      field("City", input("city", person?.city)),
+      field("State or region", input("region", person?.region)),
+      field("Postal code", input("postalCode", person?.postalCode)),
+      field("Country", input("country", person?.country)),
+      field("Phone", input("phone", person?.phone)),
+      field("Date of birth", input("dateOfBirth", person?.dateOfBirth?.slice?.(0, 10) || person?.dateOfBirth || "", "date")),
+      field("Letter", el("select", { name: "letter" },
+        option("generic", "Generic", person?.letter),
+        option("gdpr", "GDPR", person?.letter),
+        option("ccpa", "CCPA", person?.letter))),
+    ),
+    el("div", { class: "row" },
+      el("button", { class: "btn", type: "submit" }, person ? "Save" : "Add this person"),
+      person ? el("button", { class: "btn danger", type: "button", onclick: () => removePerson(person.id) }, "Remove from the file") : null),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form).entries());
+    data.emails = data.emails.split(/\n+/).map((item) => item.trim()).filter(Boolean);
+    data.dateOfBirth = data.dateOfBirth || null;
+    try {
+      const saved = await api(person ? `/api/people/${person.id}` : "/api/people", {
+        method: person ? "PUT" : "POST",
+        body: JSON.stringify(data),
+      });
+      location.hash = `#/people/${saved.id}`;
+    } catch (error) {
+      form.prepend(banner(error.message, "error"));
+    }
+  });
+  main.replaceChildren(
+    el("h1", {}, person ? person.fullName : "Add a person"),
+    el("p", { class: "lede" }, "These details are what a removal letter will say. They stay in the local database on this computer."),
+    form,
+  );
+}
+
+function option(value, label, current) {
+  return el("option", { value, selected: current === value }, label);
+}
+
+async function removePerson(id) {
+  if (!confirm("Remove this person and their reports from the local file?")) return;
+  await api(`/api/people/${id}`, { method: "DELETE" });
+  location.hash = "#/";
+}
+
+async function viewPerson(id) {
+  const [person, schedule, file, privacy] = await Promise.all([
+    api(`/api/people/${id}`),
+    api(`/api/people/${id}/schedule`),
+    api(`/api/people/${id}/casefile`),
+    api(`/api/people/${id}/privacy`),
+  ]);
+  const scheduleForm = el("form", { class: "stack" },
+    el("label", { class: "check" }, el("input", { type: "checkbox", name: "enabled", checked: schedule.enabled ? "checked" : null }), "Re-run this report automatically"),
+    el("div", { class: "fields" },
+      field("Start date", input("startDate", schedule.startDate || "", "date")),
+      field("Then", el("select", { name: "frequency" },
+        option("", "Choose a frequency", schedule.frequency || ""),
+        option("weekly", "Weekly", schedule.frequency),
+        option("biweekly", "Every 2 weeks", schedule.frequency),
+        option("twice_a_month", "Twice a month (every 15 days)", schedule.frequency),
+        option("monthly", "Monthly", schedule.frequency),
+        option("quarterly", "Every 3 months", schedule.frequency))),
+    ),
+    el("p", { class: "meta" }, schedule.nextRun ? `Next re-run: ${day(schedule.nextRun)}` : "Automatic re-runs are off."),
+    el("button", { class: "btn", type: "submit" }, "Save schedule"),
+  );
+  scheduleForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(scheduleForm).entries());
+    try {
+      await api(`/api/people/${id}/schedule`, {
+        method: "PUT",
+        body: JSON.stringify({
+          enabled: data.enabled === "on",
+          startDate: data.startDate || null,
+          frequency: data.frequency || null,
+        }),
+      });
+      await viewPerson(id);
+    } catch (error) {
+      scheduleForm.prepend(banner(error.message, "error"));
+    }
+  });
+
+  const rows = file.brokers.length
+    ? el("table", {},
+        el("thead", {}, el("tr", {}, el("th", {}, "Broker"), el("th", {}, "Reports"), el("th", {}, "Last letter"))),
+        el("tbody", {}, file.brokers.map((row) => el("tr", {},
+          el("td", {}, el("strong", {}, row.broker.name), el("div", { class: "tiny" }, row.broker.category)),
+          el("td", {}, row.results.map((result) => el("div", {}, `${day(result.searchedAt)} `, statusPill(result.result)))),
+          el("td", {}, row.lastRemoval
+            ? el("a", { href: `#/removals/${row.lastRemoval.id}` }, `${when(row.lastRemoval.createdAt)} · ${row.lastRemoval.status === "sent" ? "sent" : row.lastRemoval.status === "saved_to_outbox" ? "outbox" : "failed"}`)
+            : "No letter yet")))))
+    : el("p", {}, "No broker has been marked yet. Run a report after you check their sites.");
+
+  main.replaceChildren(
+    el("h1", {}, person.fullName),
+    el("p", { class: "lede" }, person.emails.join(" · ")),
+    el("div", { class: "row" },
+      el("a", { class: "btn", href: `#/people/${id}/report` }, "Run a report"),
+      el("a", { class: "btn secondary", href: `#/people/${id}` , onclick: (event) => { event.preventDefault(); viewPersonForm(person); } }, "Edit details")),
+    el("h2", {}, "Re-run"),
+    el("p", { class: "meta" }, "You run the first report yourself. A re-run files a new dated report from the last marks. It emails brokers only when sending is armed."),
+    el("div", { class: "panel" }, scheduleForm),
+    el("h2", {}, "Are they still listed?"),
+    rows,
+    el("h2", {}, "Reports"),
+    file.reports.length
+      ? el("ul", {}, [...file.reports].reverse().map((report) => el("li", {},
+          el("a", { href: `#/reports/${report.id}` }, `${when(report.searchedAt)} · ${report.trigger} · ${report.listed} listed`))))
+      : el("p", {}, "No reports yet."),
+    privacyBlock(person, privacy),
+  );
+}
+
+function privacyBlock(person, privacy) {
+  const searchName = encodeURIComponent([person.fullName, person.city].filter(Boolean).join(" "));
+  const emailSearch = person.emails[0] ? `https://www.google.com/search?q=${encodeURIComponent('"' + person.emails[0] + '"')}` : null;
+  const freezeRows = privacy.bureaus.map((bureau) => {
+    const form = el("form", { class: "row" },
+      el("select", { name: "status" },
+        option("not_yet", "Not yet", bureau.status),
+        option("frozen", "Frozen", bureau.status),
+        option("checked", "Checked", bureau.status)),
+      el("input", { name: "notedOn", type: "date", value: (bureau.notedOn || "").slice(0, 10) }),
+      el("button", { class: "btn secondary", type: "submit" }, "Save"),
+    );
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(form).entries());
+      await api(`/api/people/${person.id}/privacy/freezes/${bureau.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ status: data.status, notedOn: data.notedOn || null }),
+      });
+      await viewPerson(person.id);
+    });
+    return el("div", { class: "broker-row" },
+      el("div", {}, el("a", { href: bureau.url, target: "_blank", rel: "noreferrer" }, bureau.name), el("div", { class: "tiny" }, bureau.note), statusPill(bureau.status)),
+      form);
+  });
+  const resultForm = el("form", { class: "row" },
+    el("input", { name: "url", type: "url", placeholder: "https://…" }),
+    el("select", { name: "status" }, option("requested", "Requested", "requested"), option("removed", "Removed", "")),
+    el("button", { class: "btn secondary", type: "submit" }, "Log this result"),
+  );
+  resultForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(resultForm).entries());
+    try {
+      await api(`/api/people/${person.id}/privacy/results`, { method: "POST", body: JSON.stringify(data) });
+      await viewPerson(person.id);
+    } catch (error) {
+      resultForm.prepend(banner(error.message, "error"));
+    }
+  });
+  return el("section", {},
+    el("h2", {}, "Search and credit"),
+    el("p", {}, "Google's Results about you can ask Google to drop pages that show a phone, email, or home address. OffRecord does not sign in for you, and it does not store a Social Security number. A freeze is something you place at the bureau. This page only remembers the date you set."),
+    el("div", { class: "row" },
+      el("a", { class: "btn secondary", href: privacy.resultsAboutYou, target: "_blank", rel: "noreferrer" }, "Results about you"),
+      el("a", { class: "btn secondary", href: `https://www.google.com/search?q=${searchName}`, target: "_blank", rel: "noreferrer" }, "Search this name"),
+      emailSearch ? el("a", { class: "btn secondary", href: emailSearch, target: "_blank", rel: "noreferrer" }, "Search this email") : null),
+    el("div", { class: "panel" }, resultForm, privacy.results.map((result) => el("div", {}, el("a", { href: result.url, target: "_blank", rel: "noreferrer" }, result.url), " ", statusPill(result.status), el("span", { class: "tiny" }, " " + day(result.notedOn))))),
+    el("h2", {}, "Credit freezes"),
+    el("div", { class: "panel" }, freezeRows),
+  );
+}
+
+async function viewNewReport(personId) {
+  const [person, brokers] = await Promise.all([
+    api(`/api/people/${personId}`),
+    api("/api/brokers"),
+  ]);
+  const marks = new Map();
+  const list = el("div");
+  const summary = el("p", { class: "meta" }, "No brokers marked listed yet.");
+  const query = el("input", { type: "search", placeholder: "Search brokers" });
+  const category = el("select", {}, el("option", { value: "" }, "All categories"));
+  [...new Set(brokers.map((broker) => broker.category))].sort().forEach((item) => category.append(el("option", { value: item }, item)));
+
+  function paint() {
+    const needle = query.value.trim().toLowerCase();
+    const chosen = category.value;
+    const matched = brokers.filter((broker) => {
+      const hay = `${broker.name} ${broker.email} ${broker.category}`.toLowerCase();
+      return (!needle || hay.includes(needle)) && (!chosen || broker.category === chosen);
+    });
+    const visible = matched.slice(0, 80);
+    summary.textContent = `${[...marks.values()].filter((value) => value === "listed").length} marked listed. Showing ${visible.length} of ${matched.length}.`;
+    list.replaceChildren(...visible.map((broker) => {
+      const mark = marks.get(broker.id);
+      return el("div", { class: "broker-row" },
+        el("div", {},
+          el("strong", {}, broker.name),
+          mark ? statusPill(mark) : null,
+          el("div", { class: "tiny" }, `${broker.category} · ${broker.region} · ${broker.email}`),
+          broker.optOutUrl ? el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Open their opt-out page") : null),
+        el("div", { class: "row" },
+          el("button", { class: "btn", type: "button", onclick: () => { marks.set(broker.id, "listed"); paint(); } }, "Listed"),
+          el("button", { class: "btn secondary", type: "button", onclick: () => { marks.set(broker.id, "not_listed"); paint(); } }, "Not listed")));
+    }));
+  }
+  query.addEventListener("input", paint);
+  category.addEventListener("change", paint);
+  paint();
+
+  async function save() {
+    const findings = [...marks.entries()].map(([brokerId, result]) => ({ brokerId, result }));
+    const report = await api(`/api/people/${personId}/reports`, { method: "POST", body: JSON.stringify({ findings }) });
+    location.hash = `#/reports/${report.id}`;
+  }
+
+  main.replaceChildren(
+    el("h1", {}, `Report for ${person.fullName}`),
+    el("p", { class: "lede" }, "Mark a broker as listed only after you have seen this person there. Saving writes today's date and that list into the local database. OffRecord does not type the name into the broker's site."),
+    el("div", { class: "searchbar" }, query, category),
+    summary,
+    el("div", { class: "row" }, el("button", { class: "btn", type: "button", onclick: () => save().catch((error) => main.prepend(banner(error.message, "error"))) }, "Save this report")),
+    el("div", { class: "panel" }, list),
+  );
+}
+
+async function viewReport(id) {
+  const report = await api(`/api/reports/${id}`);
+  const brokers = await api("/api/brokers");
+  const byId = new Map(brokers.map((broker) => [broker.id, broker]));
+  const removals = await api(`/api/reports/${id}/removals`);
+  const listed = report.findings.filter((finding) => finding.result === "listed");
+  const previewBox = el("div");
+
+  async function preview() {
+    previewBox.replaceChildren(el("p", { class: "meta" }, "Preparing the letters…"));
+    const letters = await api(`/api/reports/${id}/preview`, { method: "POST" });
+    previewBox.replaceChildren(...letters.map((letter) => el("article", { class: "panel" },
+      el("h3", {}, letter.brokerName),
+      el("p", { class: "meta" }, `To ${letter.to}`),
+      el("p", {}, letter.subject),
+      el("pre", { class: "letter" }, letter.body))));
+  }
+
+  async function send() {
+    const batch = await api(`/api/reports/${id}/removals`, { method: "POST" });
+    location.hash = `#/reports/${id}`;
+    await viewReport(id);
+    main.prepend(banner(`Recorded ${batch.recorded}. Sent ${batch.sent}. Outbox ${batch.outbox}. Failed ${batch.failed}.`));
+  }
+
+  main.replaceChildren(
+    el("p", { class: "meta" }, el("a", { href: `#/people/${report.personId}` }, "Back to the file")),
+    el("h1", {}, when(report.searchedAt)),
+    el("p", { class: "lede" }, `${report.trigger === "scheduled" ? "Scheduled re-run" : "Report you ran"}. ${report.listed} listed, ${report.notListed} not listed.`),
+    el("div", { class: "row" },
+      el("button", { class: "btn secondary", type: "button", onclick: () => preview().catch((error) => previewBox.replaceChildren(banner(error.message, "error"))) }, "Read the letters"),
+      el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests")),
+    previewBox,
+    el("h2", {}, "Brokers on this report"),
+    el("div", { class: "panel" }, listed.length ? listed.map((finding) => {
+      const broker = byId.get(finding.brokerId);
+      return el("div", { class: "broker-row" }, el("div", {}, broker?.name || finding.brokerId, el("div", { class: "tiny" }, broker?.email || "")));
+    }) : el("p", {}, "Nobody is marked listed, so a removal request would not name a broker.")),
+    el("h2", {}, "Letters already logged"),
+    removals.length
+      ? el("ul", {}, removals.map((removal) => el("li", {}, el("a", { href: `#/removals/${removal.id}` }, `${removal.brokerName} · ${removal.status}`))))
+      : el("p", {}, "None yet."),
+  );
+}
+
+async function viewLetter(id) {
+  const letter = await api(`/api/removals/${id}`);
+  main.replaceChildren(
+    el("p", { class: "meta" }, el("a", { href: `#/reports/${letter.reportId}` }, "Back to the report")),
+    el("h1", {}, letter.brokerName),
+    el("p", {}, statusPill(letter.status)),
+    el("p", { class: "meta" }, `${when(letter.createdAt)} · To ${letter.to} · From ${letter.from}`),
+    letter.error ? banner(letter.error, "error") : null,
+    el("h2", {}, letter.subject),
+    el("pre", { class: "letter" }, letter.body || ""),
+  );
+}
+
+async function viewBrokers() {
+  const brokers = await api("/api/brokers");
+  const list = el("div");
+  const query = el("input", { type: "search", placeholder: "Search the catalog" });
+  function paint() {
+    const needle = query.value.trim().toLowerCase();
+    const matched = brokers.filter((broker) => `${broker.name} ${broker.email} ${broker.category}`.toLowerCase().includes(needle)).slice(0, 80);
+    list.replaceChildren(el("p", { class: "meta" }, `${brokers.length} in the catalog. Showing ${matched.length}.`), ...matched.map((broker) => el("div", { class: "broker-row" },
+      el("div", {}, el("strong", {}, broker.name), broker.custom ? el("span", { class: "pill idle" }, "Added by you") : null, el("div", { class: "tiny" }, `${broker.category} · ${broker.email}`)))));
+  }
+  query.addEventListener("input", paint);
+  paint();
+  const form = el("form", { class: "fields" },
+    field("Name", input("name")),
+    field("Privacy email", input("email", "", "email")),
+    field("Website", input("website", "", "url")),
+    field("Opt-out page", input("optOutUrl", "", "url")),
+    field("Region", input("region", "us")),
+    field("Category", input("category", "custom")),
+    el("button", { class: "btn", type: "submit" }, "Add broker"),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form).entries());
+    try {
+      await api("/api/brokers", { method: "POST", body: JSON.stringify(data) });
+      await viewBrokers();
+    } catch (error) {
+      form.prepend(banner(error.message, "error"));
+    }
+  });
+  main.replaceChildren(
+    el("h1", {}, "Brokers"),
+    el("p", { class: "lede" }, "The starter catalog is imported from digisamroc/eraser and kept on this computer. Add a broker if someone you care about is missing."),
+    el("div", { class: "panel" }, el("h2", {}, "Add one"), form),
+    el("div", { class: "searchbar" }, query),
+    el("div", { class: "panel" }, list),
+  );
+}
+
+async function viewMail() {
+  const mail = await api("/api/mail");
+  const form = el("form", { class: "stack" },
+    el("div", { class: "fields" },
+      field("Delivery", el("select", { name: "delivery" },
+        option("outbox", "Outbox on this computer", mail.delivery),
+        option("smtp", "SMTP", mail.delivery))),
+      field("SMTP host", input("host", mail.host || "smtp.gmail.com")),
+      field("Port", input("port", String(mail.port || 587), "number")),
+      field("Username", input("username", mail.username)),
+      field("From address", input("from", mail.from, "email")),
+      field(mail.passwordSet ? "App password (leave blank to keep the saved one)" : "App password", el("input", { name: "password", type: "password", autocomplete: "new-password" })),
+    ),
+    el("label", { class: "check" }, el("input", { type: "checkbox", name: "armed", checked: mail.armed ? "checked" : null }), "Arm sending. Scheduled re-runs will email brokers still marked listed."),
+    el("p", { class: "meta" }, "Port 465 uses implicit TLS. Other ports use STARTTLS. A connection without TLS is refused. The password is encrypted in the local data folder and is not shown again."),
+    el("p", { class: "meta" }, `Database and outbox: ${mail.dataDirectory}`),
+    el("button", { class: "btn", type: "submit" }, "Save mail"),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form).entries());
+    data.port = Number(data.port);
+    data.armed = data.armed === "on";
+    if (!data.password) data.password = null;
+    try {
+      await api("/api/mail", { method: "PUT", body: JSON.stringify(data) });
+      await viewMail();
+      main.prepend(banner("Mail settings saved."));
+    } catch (error) {
+      form.prepend(banner(error.message, "error"));
+    }
+  });
+  main.replaceChildren(
+    el("h1", {}, "Mail"),
+    el("p", { class: "lede" }, "Leave delivery on the outbox until you have read a letter. To prove the mailbox works, add a broker whose address is your own inbox, arm sending, and record one request."),
+    el("div", { class: "panel" }, form),
+  );
+}
+
+window.addEventListener("hashchange", () => { render(); });
+render();

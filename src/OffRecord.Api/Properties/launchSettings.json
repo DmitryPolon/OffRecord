@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "OffRecord.Api": {
+      "commandName": "Project",
+      "applicationUrl": "http://127.0.0.1:4747",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

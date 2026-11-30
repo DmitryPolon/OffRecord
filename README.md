@@ -1,0 +1,86 @@
+# OffRecord
+
+OffRecord keeps a private record of data-broker searches and the removal letters you send. It is for a couple of people on one computer. The broker list, the reports, and the mailbox password stay in a file on that computer.
+
+The idea, and the starter catalog of brokers, come from [digisamroc/eraser](https://github.com/digisamroc/eraser). The catalog file imported here is `data/brokers.yaml` from that repository. Eraser is a Go program that emails removal requests for you. OffRecord is a separate .NET application: you run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
+
+You do not need to install or run the Go version to use this.
+
+## What a report is
+
+A report is a date plus the brokers you marked. **Listed** means you saw this person on that broker. **Not listed** means you checked and did not. OffRecord does not type a name into a broker's website. Those sites do not offer a private lookup, and submitting a name there hands them the data again.
+
+When you record a removal request, the database stores the broker, the time, and the full letter: who it was to, the subject, and the body. A later report sits beside that letter, so you can see whether the broker was still listing the person.
+
+## Re-runs
+
+You run the first report yourself. After that, each person has a schedule:
+
+- **Re-run automatically**, on or off.
+- **Start date**, the first day a re-run is allowed.
+- **Interval**: weekly, every 2 weeks, twice a month (every 15 days), monthly, or every 3 months.
+
+A re-run files a new report and carries forward the last marks. It sends email only when sending is armed and delivery is SMTP. If a re-run for that date already finished, opening the app again does not send it twice.
+
+The schedule is part of the service, not the screen. The Windows shell and a later JavaScript app on Azure call the same HTTP API.
+
+## What else is on the file
+
+- **Email.** The letter asks the broker to delete each address you entered, including public listings and marketing lists. A button opens a Google search for that address in your browser. The search is not sent through OffRecord.
+- **Results about you.** A link to [Google's tool](https://myactivity.google.com/results-about-you). You sign in there yourself. Paste result links back here and mark them requested or removed. There is no field for a Social Security number, passport, or driver's license.
+- **Credit freezes.** Links for Equifax, Experian, TransUnion, Innovis, ChexSystems, and AnnualCreditReport.com, plus the date you note. OffRecord does not pull a credit report and does not ask for a Social Security number.
+
+## Run it
+
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download). From this folder:
+
+```bash
+dotnet run --project src/OffRecord.Windows
+```
+
+The shell starts the service on `http://127.0.0.1:4747` and opens it. The pages are the skin. Reports, letters, and the schedule run in the service behind them.
+
+The database file is created at `%LOCALAPPDATA%\OffRecord` on Windows, or `~/.local/share/OffRecord` on Linux. Set `OFFRECORD_HOME` to use another folder. The mailbox password is encrypted with a key in that same folder. It is not written into the letter log.
+
+## Try it without mailing a broker
+
+The Go project is not part of this test.
+
+```bash
+dotnet test
+```
+
+That builds a temporary database, imports the catalog, files a report, and checks that the saved letter contains the person's email. Nothing is sent to a mail server.
+
+Then run the app:
+
+1. Add a person with a made-up name.
+2. Run a report and mark one broker as listed.
+3. On Mail, leave delivery on **Outbox**.
+4. Record the removal request and open the letter.
+5. The same text is in the database and as an `.eml` file in the outbox folder.
+
+To prove a real mailbox, add a broker whose address is your own inbox, switch delivery to SMTP, arm sending, and record one request. Brokers in the catalog are not written to until you mark them listed and arm sending.
+
+Gmail needs an app password, not the normal account password. Port 465 uses implicit TLS. Other ports use STARTTLS. A connection that cannot use TLS is refused.
+
+## How the code is split
+
+| Project | Job |
+| --- | --- |
+| `OffRecord.Domain` | People, reports, letters, and the schedule rule. No database and no web framework. |
+| `OffRecord.Application` | The actions: file a report, record a letter, decide whether a re-run is due. |
+| `OffRecord.Infrastructure` | The SQLite file, the catalog import, and SMTP. This is the part you would replace on Azure. |
+| `OffRecord.Api` | HTTP only. It checks the request and calls an action. |
+| `web/` | The JavaScript screens. They talk to the API and do not open the database. |
+| `OffRecord.Windows` | Starts the service and opens the skin. It does not reference the domain or the database project. |
+
+A test fails the build if the window project starts referencing the domain or the database, or if the domain project takes a dependency on them.
+
+On Azure later, publish `OffRecord.Api`, point this same `web/` folder at it, and replace the file-database classes with Azure SQL classes that implement the same interface. The schedule rule stays where it is, so the two screens cannot grow two different versions of it.
+
+SQLite ships inside the program. You do not install it, and you do not run SQL Server.
+
+## Credit
+
+OffRecord follows the idea in [digisamroc/eraser](https://github.com/digisamroc/eraser): a local tool that asks data brokers to delete personal information, using a catalog you can read. The broker entries in `data/brokers.yaml` are imported from that repository's `data/brokers.yaml`. Thank you to digisamroc for publishing both the idea and the list.

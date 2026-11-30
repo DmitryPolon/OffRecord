@@ -1,0 +1,97 @@
+using OffRecord.Domain;
+
+namespace OffRecord.Application;
+
+public interface IClock
+{
+    DateTimeOffset UtcNow { get; }
+    DateOnly Today { get; }
+}
+
+public sealed class SystemClock : IClock
+{
+    public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+    public DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+}
+
+public interface ISecretProtector
+{
+    string Protect(string plaintext);
+    string Unprotect(string protectedText);
+}
+
+public enum DispatchOutcome
+{
+    Sent,
+    SavedToOutbox,
+}
+
+public sealed record DispatchResult(DispatchOutcome Outcome, string? Error);
+
+public interface IRemovalDispatcher
+{
+    Task<DispatchResult> DispatchAsync(ComposedLetter letter, CancellationToken cancellationToken);
+}
+
+public sealed class MailSettings
+{
+    public string Host { get; init; } = "";
+    public int Port { get; init; } = 587;
+    public string Username { get; init; } = "";
+    public string From { get; init; } = "";
+    public string? ProtectedPassword { get; init; }
+    public bool Armed { get; init; }
+    public DeliveryMode Delivery { get; init; } = DeliveryMode.Outbox;
+
+    public bool PasswordSet => !string.IsNullOrEmpty(ProtectedPassword);
+}
+
+public interface IOffRecordDatabase
+{
+    void Migrate();
+    string DataDirectory { get; }
+    int CountBrokers();
+    void ReplaceSeedBrokers(IReadOnlyList<Broker> brokers);
+    IReadOnlyList<Broker> ListBrokers();
+    Broker? FindBroker(string id);
+    void AddBroker(Broker broker);
+
+    IReadOnlyList<Person> ListPeople();
+    Person? FindPerson(Guid id);
+    void SavePerson(Person person);
+    void DeletePerson(Guid id);
+
+    ReRunSchedule GetSchedule(Guid personId);
+    void SaveSchedule(ReRunSchedule schedule);
+    IReadOnlyList<ScheduleRow> ListSchedules();
+
+    void SaveReport(SearchReport report);
+    SearchReport? FindReport(Guid id);
+    IReadOnlyList<SearchReport> ListReports(Guid personId);
+    SearchReport? LatestReport(Guid personId);
+
+    void SaveRemoval(RemovalRequest request);
+    RemovalRequest? FindRemoval(Guid id);
+    IReadOnlyList<RemovalRequest> ListRemovals(Guid? personId, Guid? reportId);
+    bool ReportHasRemovals(Guid reportId);
+
+    MailSettings GetMailSettings();
+    void SaveMailSettings(MailSettings settings);
+
+    IReadOnlyList<FreezeNote> GetFreezes(Guid personId);
+    void SaveFreeze(Guid personId, FreezeNote note);
+    IReadOnlyList<TrackedResult> ListTrackedResults(Guid personId);
+    void AddTrackedResult(Guid personId, TrackedResult result);
+}
+
+public sealed record ScheduleRow(Person Person, ReRunSchedule Schedule, DateOnly? LastSlot);
+
+public sealed class AppException : Exception
+{
+    public AppException(string message, int status = 400) : base(message)
+    {
+        Status = status;
+    }
+
+    public int Status { get; }
+}

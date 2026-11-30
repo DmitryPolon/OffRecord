@@ -1,0 +1,162 @@
+using OffRecord.Application;
+using OffRecord.Domain;
+using OffRecord.Infrastructure;
+
+namespace OffRecord.Tests;
+
+public class ScheduleMathTests
+{
+    [Fact]
+    public void Weekly_run_is_due_on_the_start_date_and_not_again_the_same_day()
+    {
+        var start = new DateOnly(2026, 3, 1);
+        var schedule = new ReRunSchedule
+        {
+            PersonId = Guid.NewGuid(),
+            Enabled = true,
+            StartDate = start,
+            Frequency = Frequency.Weekly,
+        };
+
+        Assert.Equal(start, ScheduleMath.DueSlot(schedule, start, null));
+        Assert.Null(ScheduleMath.DueSlot(schedule, start, start));
+        Assert.Equal(start.AddDays(7), ScheduleMath.NextRun(schedule, start, start));
+    }
+
+    [Fact]
+    public void Twice_a_month_steps_fifteen_days_and_a_quarter_keeps_the_anchor_day()
+    {
+        var start = new DateOnly(2026, 1, 31);
+        Assert.Equal(new DateOnly(2026, 2, 15), ScheduleMath.Step(start, start, Frequency.TwiceAMonth));
+        Assert.Equal(new DateOnly(2026, 2, 28), ScheduleMath.Step(start, start, Frequency.Monthly));
+        Assert.Equal(new DateOnly(2026, 4, 30), ScheduleMath.Step(new DateOnly(2026, 1, 31), start, Frequency.Quarterly));
+    }
+
+    [Fact]
+    public void A_disabled_schedule_has_no_next_run()
+    {
+        var schedule = new ReRunSchedule { PersonId = Guid.NewGuid(), Enabled = false, StartDate = new DateOnly(2026, 1, 1), Frequency = Frequency.Monthly };
+        Assert.Null(ScheduleMath.NextRun(schedule, new DateOnly(2026, 6, 1), null));
+    }
+}
+
+public class LetterTests
+{
+    [Fact]
+    public void The_letter_names_every_email_and_rejects_a_broken_header()
+    {
+        var person = SamplePerson();
+        var broker = new Broker { Id = "spokeo", Name = "Spokeo", Email = "privacy@spokeo.com", Region = "us", Category = "people-search" };
+        var letter = LetterComposer.Compose(person, broker, "jane@example.com");
+
+        Assert.Contains("jane.doe@example.com", letter.Body);
+        Assert.Contains("other@example.com", letter.Body);
+        Assert.Contains("delete", letter.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("privacy@spokeo.com", letter.To);
+        Assert.Throws<InvalidOperationException>(() => LetterComposer.Compose(person with { FirstName = "Jane\nBcc: evil@example.com" }, broker, "jane@example.com"));
+    }
+
+    [Fact]
+    public void Javascript_urls_are_dropped()
+    {
+        Assert.Null(MailSafety.CleanHttpUrl("javascript:alert(1)"));
+        Assert.Equal("https://example.com/optout", MailSafety.CleanHttpUrl("https://example.com/optout"));
+    }
+
+    private static Person SamplePerson() => new()
+    {
+        Id = Guid.NewGuid(),
+        FirstName = "Jane",
+        LastName = "Doe",
+        Emails = ["jane.doe@example.com", "other@example.com"],
+        City = "Providence",
+        Letter = LetterKind.Generic,
+    };
+}
+
+public class CatalogAndStoreTests
+{
+    [Fact]
+    public async Task The_eraser_catalog_imports_and_a_report_keeps_the_letter()
+    {
+        var catalog = BrokerCatalogImporter.ReadCatalog();
+        Assert.Contains(catalog, broker => broker.Id == "spokeo" && broker.Email == "privacy@spokeo.com");
+        Assert.True(catalog.Count > 500);
+
+        var home = Path.Combine(Path.GetTempPath(), "offrecord-tests", Guid.NewGuid().ToString("N"));
+        var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
+        database.Migrate();
+        database.ReplaceSeedBrokers(catalog);
+        var protector = new FileSecretProtector(home);
+        var clock = new TestClock(new DateOnly(2026, 5, 4));
+        var people = new PeopleService(database);
+        var reports = new ReportService(database, clock);
+        var dispatcher = new RemovalDispatcher(database, protector);
+        var removals = new RemovalService(database, dispatcher) { Gap = TimeSpan.Zero };
+        var schedules = new ScheduleService(database, clock, reports, removals);
+
+        var person = people.Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, "Providence", "RI", null, "USA", null, null, "generic"));
+        var report = reports.FileManual(person.Id, [new FindingInput("spokeo", "listed"), new FindingInput("whitepages", "not_listed")]);
+        Assert.Single(report.Listed);
+
+        var batch = await removals.SendAsync(report.Id, again: false, CancellationToken.None);
+        Assert.Equal(1, batch.Outbox);
+        Assert.Equal(0, batch.Sent);
+        var stored = database.FindRemoval(batch.Removals[0].Id);
+        Assert.NotNull(stored);
+        Assert.Contains("jane.doe@example.com", stored!.Body);
+        Assert.Contains("Spokeo", stored.Body);
+        Assert.True(File.Exists(Directory.GetFiles(Path.Combine(home, "outbox"), "*.eml").Single()));
+
+        schedules.Save(person.Id, new ScheduleInput(true, clock.Today, "monthly"));
+        var ran = await schedules.RunDueAsync(CancellationToken.None);
+        Assert.Equal(1, ran);
+        var second = database.ListReports(person.Id).Last();
+        Assert.Equal(ReportTrigger.Scheduled, second.Trigger);
+        Assert.Equal(clock.Today, second.SlotDate);
+        Assert.Contains(second.Findings, finding => finding.BrokerId == "spokeo" && finding.Result == FindingResult.Listed);
+        Assert.Single(database.ListRemovals(person.Id, null));
+
+        var again = await schedules.RunDueAsync(CancellationToken.None);
+        Assert.Equal(0, again);
+    }
+}
+
+public class BoundaryTests
+{
+    [Fact]
+    public void The_window_does_not_reference_the_domain_or_the_database()
+    {
+        var root = FindRoot();
+        var windows = File.ReadAllText(Path.Combine(root, "src", "OffRecord.Windows", "OffRecord.Windows.csproj"));
+        var domain = File.ReadAllText(Path.Combine(root, "src", "OffRecord.Domain", "OffRecord.Domain.csproj"));
+        var application = File.ReadAllText(Path.Combine(root, "src", "OffRecord.Application", "OffRecord.Application.csproj"));
+        Assert.DoesNotContain("OffRecord.Domain", windows);
+        Assert.DoesNotContain("OffRecord.Infrastructure", windows);
+        Assert.DoesNotContain("ProjectReference", domain);
+        Assert.Contains("OffRecord.Domain", application);
+        Assert.DoesNotContain("OffRecord.Infrastructure", application);
+        Assert.DoesNotContain("OffRecord.Api", application);
+
+        var script = File.ReadAllText(Path.Combine(root, "web", "js", "main.js"));
+        Assert.DoesNotContain("Sqlite", script);
+        Assert.DoesNotContain("SmtpClient", script);
+    }
+
+    private static string FindRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "OffRecord.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Solution folder was not found.");
+    }
+}
+
+file sealed class TestClock(DateOnly today) : IClock
+{
+    public DateTimeOffset UtcNow { get; } = new(today, new TimeOnly(15, 0), TimeSpan.Zero);
+    public DateOnly Today => today;
+}
