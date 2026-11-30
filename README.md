@@ -32,7 +32,13 @@ The schedule is part of the service, not the screen. The Windows shell and a lat
 
 ## Run it
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download). From this folder:
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). On Windows PowerShell:
+
+```powershell
+winget install Microsoft.DotNet.SDK.10
+```
+
+Close that window and open a new one, then run this from the project folder:
 
 ```bash
 dotnet run --project src/OffRecord.Windows
