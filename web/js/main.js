@@ -327,8 +327,8 @@ async function viewNewReport(personId) {
           el("div", { class: "tiny" }, `${broker.category} · ${broker.region} · ${broker.email}`),
           broker.optOutUrl ? el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Open their opt-out page") : null),
         el("div", { class: "row" },
-          el("button", { class: "btn", type: "button", onclick: () => { marks.set(broker.id, "listed"); paint(); } }, "Listed"),
-          el("button", { class: "btn secondary", type: "button", onclick: () => { marks.set(broker.id, "not_listed"); paint(); } }, "Not listed")));
+          el("button", { class: mark === "listed" ? "btn" : "btn secondary", type: "button", onclick: () => { marks.set(broker.id, "listed"); paint(); } }, "Listed"),
+          el("button", { class: mark === "not_listed" ? "btn" : "btn secondary", type: "button", onclick: () => { marks.set(broker.id, "not_listed"); paint(); } }, "Not listed")));
     }));
   }
   query.addEventListener("input", paint);
@@ -403,7 +403,7 @@ async function viewLetter(id) {
     el("h1", {}, letter.brokerName),
     el("p", {}, statusPill(letter.status)),
     el("p", { class: "meta" }, `${when(letter.createdAt)} · To ${letter.to} · From ${letter.from}`),
-    letter.error ? banner(letter.error, "error") : null,
+    letter.error ? banner(letter.error, "error") : "",
     el("h2", {}, letter.subject),
     el("pre", { class: "letter" }, letter.body || ""),
   );
