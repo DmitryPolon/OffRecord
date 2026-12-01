@@ -11,3 +11,5 @@ secret.key
 outbox/
 TestResults/
 .idea/
+__pycache__/
+.playwright/

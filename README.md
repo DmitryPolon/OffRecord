@@ -28,7 +28,7 @@ The schedule is part of the service, not the screen. The Windows shell and a lat
 
 ## What else is on the file
 
-- **Email.** The letter asks the broker to delete each address you entered, including public listings and marketing lists. A button opens a Google search for that address in your browser. The search is not sent through OffRecord.
+- **Email.** Addresses you enter stay on this computer. A removal letter names an email address only when that site asks for one, and then only the address in **Email named in a letter**. A button opens a Google search for an address in your browser. The search is not sent through OffRecord.
 - **Results about you.** A link to [Google's tool](https://myactivity.google.com/results-about-you). You sign in there yourself. Paste result links back here and mark them requested or removed. There is no field for a Social Security number, passport, or driver's license.
 - **Credit freezes.** Links for Equifax, Experian, TransUnion, Innovis, ChexSystems, and AnnualCreditReport.com, plus the date you note. OffRecord does not pull a credit report and does not ask for a Social Security number.
 
@@ -48,14 +48,33 @@ dotnet run --project src/OffRecord.Windows
 
 The shell starts the service on `http://127.0.0.1:4747` and opens it. The pages are the skin. Reports, letters, and the schedule run in the service behind them.
 
-Install the Chromium build Playwright drives, once, from the folder that contains `playwright.ps1` after a build:
+## Playwright
+
+A name check opens each people-search page in headless Chromium through [Playwright for .NET](https://playwright.dev/dotnet/docs/intro). The page URL is built from the person's first name, last name, and, when that page asks for them, city and state. Email, phone, street address, and date of birth are not put in the URL. Chromium is not part of the git repository. You install it once on the computer that runs the checks.
+
+Build first, so `playwright.ps1` is copied next to the app:
 
 ```powershell
 dotnet build src/OffRecord.Windows
+```
+
+Then install only Chromium. On Windows PowerShell:
+
+```powershell
+powershell -File src\OffRecord.Windows\bin\Debug\net8.0\playwright.ps1 install chromium
+```
+
+On Linux or macOS, from the project folder:
+
+```bash
 pwsh src/OffRecord.Windows/bin/Debug/net8.0/playwright.ps1 install chromium
 ```
 
-The same `playwright.ps1` is in the API build folder. Run it with PowerShell on Linux and macOS too. A check still runs without Chromium, using a plain download, and the check screen says which one it used.
+`pwsh` is PowerShell 7. On Windows, the `powershell` command above is enough. The download goes to Playwright's browser folder for your user account, not into this repository. A Release build uses `bin\Release\net8.0\playwright.ps1` instead of `Debug`. The same script is also in `src/OffRecord.Api/bin/Debug/net8.0/` after an API build.
+
+If Chromium is missing, the check still runs. It downloads the page without a browser, and the report says that it did. Install Chromium and run the check again when you want the rendered page.
+
+The browser is only allowed to open public `https` pages. A request that leaves that, including a redirect to this computer, is dropped and the broker stays **not checked**.
 
 On Windows, when `D:\` is available, the database, the mailbox key, the drafts folder, and `logs/unsubscribe.log` are created at `D:\Code\Code\OffRecord`. A draft is an `.eml` file marked unsent. Open it in your mail program and send it yourself. Unsubscribe failures and confirmation errors are appended to that log and listed on the Mail page. The app creates that folder on first launch. If `D:\` is missing, it uses `%LOCALAPPDATA%\OffRecord`. On Linux it uses `~/.local/share/OffRecord`. Set `OFFRECORD_HOME` to choose a different folder. The mailbox password is encrypted with a key in that same folder. It is not written into the letter log.
 
@@ -67,7 +86,7 @@ The Go project is not part of this test.
 dotnet test
 ```
 
-That builds a temporary database, imports the catalog, files a report, and checks that the saved letter contains the person's email. Nothing is sent to a mail server.
+That builds a temporary database, imports the catalog, files a report, and checks that a saved letter names the letter email only when the site asks for one. Nothing is sent to a mail server.
 
 Then run the app:
 

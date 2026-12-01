@@ -109,6 +109,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         EnsureColumn(connection, "search_findings", "removal_requested", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn(connection, "brokers", "search_url", "TEXT");
         EnsureColumn(connection, "brokers", "asks_for", "TEXT");
+        EnsureColumn(connection, "people", "letter_email", "TEXT");
     });
 
     public int CountBrokers() => Locked(connection => ScalarInt(connection, "SELECT COUNT(*) FROM brokers"));
@@ -170,8 +171,8 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO people (id, first_name, last_name, emails_json, address, city, region, postal_code, country, phone, date_of_birth, letter_kind)
-            VALUES ($id, $first, $last, $emails, $address, $city, $region, $postal, $country, $phone, $dob, $letter)
+            INSERT INTO people (id, first_name, last_name, emails_json, address, city, region, postal_code, country, phone, date_of_birth, letter_kind, letter_email)
+            VALUES ($id, $first, $last, $emails, $address, $city, $region, $postal, $country, $phone, $dob, $letter, $letterEmail)
             ON CONFLICT(id) DO UPDATE SET
                 first_name = excluded.first_name,
                 last_name = excluded.last_name,
@@ -183,7 +184,8 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
                 country = excluded.country,
                 phone = excluded.phone,
                 date_of_birth = excluded.date_of_birth,
-                letter_kind = excluded.letter_kind
+                letter_kind = excluded.letter_kind,
+                letter_email = excluded.letter_email
             """;
         BindPerson(command, person);
         command.ExecuteNonQuery();
@@ -672,6 +674,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         command.Parameters.AddWithValue("$phone", (object?)person.Phone ?? DBNull.Value);
         command.Parameters.AddWithValue("$dob", person.DateOfBirth?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? (object)DBNull.Value);
         command.Parameters.AddWithValue("$letter", Parsing.LetterKindName(person.Letter));
+        command.Parameters.AddWithValue("$letterEmail", (object?)person.LetterEmail ?? DBNull.Value);
     }
 
     private static Person ReadPerson(SqliteDataReader reader) => new()
@@ -687,6 +690,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         Country = ReadString(reader, "country"),
         Phone = ReadString(reader, "phone"),
         DateOfBirth = ReadDate(reader, "date_of_birth"),
+        LetterEmail = ReadString(reader, "letter_email"),
         Letter = Parsing.LetterKind(reader.GetString(reader.GetOrdinal("letter_kind"))),
     };
 

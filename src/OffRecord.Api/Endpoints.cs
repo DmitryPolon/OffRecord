@@ -239,7 +239,8 @@ public static class ApiEndpoints
         body.Country,
         body.Phone,
         body.DateOfBirth,
-        body.Letter);
+        body.Letter,
+        body.LetterEmail);
 
     private static object PersonJson(Person person) => new
     {
@@ -255,6 +256,7 @@ public static class ApiEndpoints
         person.Country,
         person.Phone,
         person.DateOfBirth,
+        person.LetterEmail,
         letter = Parsing.LetterKindName(person.Letter),
     };
 
@@ -376,7 +378,8 @@ public sealed record PersonBody(
     string? Country,
     string? Phone,
     DateOnly? DateOfBirth,
-    string? Letter);
+    string? Letter,
+    string? LetterEmail);
 
 public sealed record BrokerBody(string? Name, string? Email, string? Website, string? OptOutUrl, string? Region, string? Category);
 

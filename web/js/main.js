@@ -308,6 +308,7 @@ function viewPersonForm(person) {
       field("First name", input("firstName", person?.firstName)),
       field("Last name", input("lastName", person?.lastName)),
       field("Email addresses, one per line", el("textarea", { name: "emails" }, (person?.emails || []).join("\n"))),
+      field("Email named in a letter", input("letterEmail", person?.letterEmail)),
       field("Street address", input("address", person?.address)),
       field("City", input("city", person?.city)),
       field("State or region", input("region", person?.region)),
@@ -339,7 +340,7 @@ function viewPersonForm(person) {
   });
   main.replaceChildren(
     el("h1", {}, person ? person.fullName : "Add a person"),
-    el("p", { class: "lede" }, "These details stay on this computer. A removal letter uses your name and the other details that site asks for. Your phone number is included only when that site asks for it. When a site asks for an email address, the letter names DmitryPolonsky@hotmail.com and no other address. A Social Security number is never included. The law quoted in the letter is the law of the site's country."),
+    el("p", { class: "lede" }, "These details stay on this computer. A removal letter uses your name and the other details that site asks for. Your phone number is included only when that site asks for it. When a site asks for an email address, the letter names only the address in Email named in a letter. The other addresses on this page are not written into the letter. A Social Security number is never included. The law quoted in the letter is the law of the site's country."),
     form,
   );
 }

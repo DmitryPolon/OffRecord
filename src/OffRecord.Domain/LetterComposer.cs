@@ -22,15 +22,34 @@ public static class LetterComposer
         var fullName = person.FullName;
         var subject = $"Request to delete personal information for {fullName}";
         MailSafety.RequireHeader(subject, "Subject");
-        var asksForEmail = broker.AsksFor.Any(field => field.Equals("email", StringComparison.OrdinalIgnoreCase));
-        var replyTo = asksForEmail ? RequestedContactEmail : fromAddress.Trim();
+        var letterEmail = ContactEmail(person);
+        var asksForEmail = letterEmail is not null && broker.AsksFor.Any(field => field.Equals("email", StringComparison.OrdinalIgnoreCase));
+        var replyTo = asksForEmail ? letterEmail! : fromAddress.Trim();
         var body = BuildBody(person, broker, fullName);
         return new ComposedLetter(broker.Email.Trim(), fromAddress.Trim(), replyTo, subject, body);
     }
 
-    public const string RequestedContactEmail = "DmitryPolonsky@hotmail.com";
-
     public static bool IsIncludedField(string field) => Included.Contains(field);
+
+    private static string? ContactEmail(Person person)
+    {
+        if (string.IsNullOrWhiteSpace(person.LetterEmail))
+        {
+            return null;
+        }
+
+        var email = person.LetterEmail.Trim();
+        try
+        {
+            MailSafety.RequireAddress(email, "Letter email");
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+
+        return email;
+    }
 
     private static readonly HashSet<string> Included = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -123,7 +142,11 @@ public static class LetterComposer
                 lines.Add($"Date of birth: {person.DateOfBirth.Value:yyyy-MM-dd}");
                 break;
             case "email":
-                lines.Add($"Email: {RequestedContactEmail}");
+                if (ContactEmail(person) is string email)
+                {
+                    lines.Add($"Email: {email}");
+                }
+
                 break;
             case "phone":
                 Add(lines, "Phone", person.Phone, allowPhone: true);

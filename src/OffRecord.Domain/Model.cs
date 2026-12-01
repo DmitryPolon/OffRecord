@@ -66,6 +66,7 @@ public sealed record Person
     public string? Country { get; init; }
     public string? Phone { get; init; }
     public DateOnly? DateOfBirth { get; init; }
+    public string? LetterEmail { get; init; }
     public LetterKind Letter { get; init; } = LetterKind.Generic;
 
     public string FullName => $"{FirstName} {LastName}".Trim();

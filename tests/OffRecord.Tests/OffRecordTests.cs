@@ -65,7 +65,7 @@ public class LetterTests
     [Fact]
     public void The_letter_uses_what_the_site_asks_for_and_leaves_out_phone_and_email()
     {
-        var person = SamplePerson() with { Phone = "401-555-0199", Address = "1 Benefit Street", Region = "RI" };
+        var person = SamplePerson() with { Phone = "401-555-0199", Address = "1 Benefit Street", Region = "RI", LetterEmail = "privacy-contact@example.com" };
         var broker = new Broker
         {
             Id = "spokeo",
@@ -80,11 +80,11 @@ public class LetterTests
         Assert.Contains("City: Providence", letter.Body);
         Assert.Contains("State or region: RI", letter.Body);
         Assert.Contains("401-555-0199", letter.Body);
-        Assert.Contains(LetterComposer.RequestedContactEmail, letter.Body);
+        Assert.Contains("privacy-contact@example.com", letter.Body);
         Assert.DoesNotContain("jane.doe@example.com", letter.Body);
         Assert.DoesNotContain("other@example.com", letter.Body);
         Assert.DoesNotContain("1 Benefit Street", letter.Body);
-        Assert.Equal(LetterComposer.RequestedContactEmail, letter.ReplyTo);
+        Assert.Equal("privacy-contact@example.com", letter.ReplyTo);
 
         var quiet = LetterComposer.Compose(person, broker with { AsksFor = ["city"] }, "jane@example.com");
         Assert.DoesNotContain("401-555-0199", quiet.Body);
@@ -151,7 +151,7 @@ public class CatalogAndStoreTests
         var removals = new RemovalService(database, dispatcher, new UnsubscribeLog(database)) { Gap = TimeSpan.Zero };
         var schedules = new ScheduleService(database, clock, reports, removals);
 
-        var person = people.Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, "Providence", "RI", null, "USA", null, null, "generic"));
+        var person = people.Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, "Providence", "RI", null, "USA", null, null, "generic", "privacy-contact@example.com"));
         var report = reports.FileManual(person.Id, [new FindingInput("spokeo", "listed"), new FindingInput("whitepages", "not_listed")]);
         Assert.Single(report.Listed);
 
@@ -161,7 +161,7 @@ public class CatalogAndStoreTests
         var stored = database.FindRemoval(batch.Removals[0].Id);
         Assert.NotNull(stored);
         Assert.Contains("Jane Doe", stored!.Body);
-        Assert.Contains(LetterComposer.RequestedContactEmail, stored.Body);
+        Assert.Contains("privacy-contact@example.com", stored.Body);
         Assert.DoesNotContain("jane.doe@example.com", stored.Body);
         Assert.Contains("Spokeo", stored.Body);
         Assert.Contains("United States privacy law", stored.Body);

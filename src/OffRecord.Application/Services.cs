@@ -13,7 +13,8 @@ public sealed record PersonInput(
     string? Country,
     string? Phone,
     DateOnly? DateOfBirth,
-    string? Letter);
+    string? Letter,
+    string? LetterEmail = null);
 
 public sealed record FindingInput(string BrokerId, string Result);
 
@@ -69,6 +70,10 @@ public sealed class PeopleService(IOffRecordDatabase database)
         CheckOptional(input.PostalCode, "Postal code");
         CheckOptional(input.Country, "Country");
         CheckOptional(input.Phone, "Phone");
+        if (!string.IsNullOrWhiteSpace(input.LetterEmail))
+        {
+            MailSafety.RequireAddress(input.LetterEmail.Trim(), "Email named in a letter");
+        }
 
         var person = new Person
         {
@@ -83,6 +88,7 @@ public sealed class PeopleService(IOffRecordDatabase database)
             Country = Blank(input.Country),
             Phone = Blank(input.Phone),
             DateOfBirth = input.DateOfBirth,
+            LetterEmail = Blank(input.LetterEmail),
             Letter = Parsing.LetterKind(input.Letter),
         };
         if (id is not null && database.FindPerson(id.Value) is null)
