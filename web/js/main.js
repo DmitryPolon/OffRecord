@@ -1010,7 +1010,7 @@ async function viewMail() {
     api("/api/mail"),
     api("/api/logs/unsubscribe"),
   ]);
-  const problems = entries.filter((entry) => entry.error);
+  const attempts = entries.slice(0, 12);
   const form = el("form", { class: "stack" },
     el("div", { class: "fields" },
       field("Delivery", el("select", { name: "delivery" },
@@ -1035,7 +1035,7 @@ async function viewMail() {
   form.querySelector("#draft-test")?.addEventListener("click", async () => {
     try {
       const result = await api("/api/mail/draft-test", { method: "POST", body: "{}" });
-      main.prepend(banner(`Gmail accepted "${result.subject}" in ${result.folder} for ${result.account}. That folder now has ${result.count}. Refresh Gmail while signed in as ${result.account}.`));
+      main.prepend(banner(`Gmail accepted "${result.subject}" in ${result.folder} for ${result.account} through imap.gmail.com port 993. That folder now has ${result.count}. Refresh Gmail while signed in as ${result.account}.`));
     } catch (error) {
       main.prepend(banner(error.message, "error"));
     }
@@ -1058,18 +1058,18 @@ async function viewMail() {
     el("h1", {}, "Mail"),
     el("p", { class: "lede" }, "With a Gmail address and an app password saved, Remove puts each letter in that account's Drafts folder. The folder on this computer is only used when Gmail is not filled in."),
     el("div", { class: "panel" }, form),
-    el("h2", {}, "Unsubscribe and confirmation log"),
-    el("p", { class: "meta" }, `Errors are appended to logs/unsubscribe.log under ${mail.dataDirectory}.`),
-    el("div", { class: "panel" }, problems.length
-      ? problems.map((entry) => el("div", { class: "broker-row" },
+    el("h2", {}, "Recent mail attempts"),
+    el("p", { class: "meta" }, `Saved in logs/unsubscribe.log under ${mail.dataDirectory}.`),
+    el("div", { class: "panel" }, attempts.length
+      ? attempts.map((entry) => el("div", { class: "broker-row" },
           el("div", {},
             el("strong", {}, entry.broker),
             " ",
             el("span", { class: "pill listed" }, entry.kind),
             " ",
             statusPill(entry.outcome === "error" ? "failed" : entry.outcome),
-            el("div", { class: "tiny" }, `${when(entry.at)} · ${entry.error}`))))
-      : el("p", {}, "No unsubscribe or confirmation errors yet.")),
+            el("div", { class: "tiny" }, `${when(entry.at)}${entry.error ? ` · ${entry.error}` : ""}`))))
+      : el("p", {}, "No mail attempts yet.")),
   );
 }
 

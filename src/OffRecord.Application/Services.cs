@@ -403,7 +403,7 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             throw new AppException("Sending is off. Arm it on the Mail page, or switch delivery to drafts to record letters without mailing them.");
         }
 
-        if (settings.PlacesInGmail && (string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrEmpty(settings.ProtectedPassword)))
+        if (settings.PlacesInGmail && (!MailSettings.IsGmailAddress(settings.GmailAccount()) || string.IsNullOrEmpty(settings.ProtectedPassword)))
         {
             throw new AppException("Gmail drafts need the Gmail address and an app password on the Mail page. The account password will not work.");
         }
@@ -732,7 +732,7 @@ public sealed class MailService(IOffRecordDatabase database, ISecretProtector pr
         string? protectedPassword = current.ProtectedPassword;
         if (!string.IsNullOrEmpty(input.Password))
         {
-            protectedPassword = protector.Protect(input.Password);
+            protectedPassword = protector.Protect(MailSafety.NormalizeAppPassword(input.Password));
         }
 
         var from = input.From?.Trim() ?? "";

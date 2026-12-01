@@ -113,6 +113,18 @@ public static class MailSafety
         }
     }
 
+    public static string NormalizeAppPassword(string password)
+    {
+        var trimmed = password.Trim();
+        var compact = new string(trimmed.Where(character => !char.IsWhiteSpace(character)).ToArray());
+        if (compact.Length == 16 && compact.All(char.IsLetterOrDigit))
+        {
+            return compact;
+        }
+
+        return trimmed;
+    }
+
     public static void RequireAddress(string value, string field)
     {
         RequireHeader(value, field);

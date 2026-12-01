@@ -60,7 +60,22 @@ public sealed class MailSettings
 
     public bool PlacesInGmail =>
         Delivery == DeliveryMode.GmailDrafts
-        || (PasswordSet && !(Delivery == DeliveryMode.Smtp && Armed) && IsGmailAddress(string.IsNullOrWhiteSpace(Username) ? From : Username));
+        || (PasswordSet && !(Delivery == DeliveryMode.Smtp && Armed) && (IsGmailAddress(Username) || IsGmailAddress(From)));
+
+    public string GmailAccount()
+    {
+        if (IsGmailAddress(Username))
+        {
+            return Username.Trim();
+        }
+
+        if (IsGmailAddress(From))
+        {
+            return From.Trim();
+        }
+
+        return (string.IsNullOrWhiteSpace(Username) ? From : Username).Trim();
+    }
 
     public static bool IsGmailAddress(string? value)
     {

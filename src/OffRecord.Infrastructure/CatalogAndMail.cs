@@ -324,7 +324,7 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
             throw new InvalidOperationException("Save the Gmail address and an app password on the Mail page. Until then, letters stay in the drafts folder on this computer.");
         }
 
-        var account = string.IsNullOrWhiteSpace(settings.From) ? settings.Username.Trim() : settings.From.Trim();
+        var account = settings.GmailAccount();
         MailSafety.RequireAddress(account, "From address");
         var letter = new ComposedLetter(
             account,
@@ -337,12 +337,13 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
 
     private async Task<GmailDraftReceipt> AppendGmailDraftAsync(ComposedLetter letter, MailSettings settings, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrEmpty(settings.ProtectedPassword))
+        var account = settings.GmailAccount();
+        if (!MailSettings.IsGmailAddress(account) || string.IsNullOrEmpty(settings.ProtectedPassword))
         {
             throw new InvalidOperationException("Gmail drafts need the Gmail address and an app password on the Mail page. The account password will not work.");
         }
 
-        var password = protector.Unprotect(settings.ProtectedPassword);
+        var password = MailSafety.NormalizeAppPassword(protector.Unprotect(settings.ProtectedPassword));
         using var message = BuildMessage(letter, unsent: false);
         using var client = new ImapClient();
         try
@@ -350,7 +351,7 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
             await client.ConnectAsync("imap.gmail.com", 993, SecureSocketOptions.SslOnConnect, cancellationToken);
             try
             {
-                await client.AuthenticateAsync(settings.Username, password, cancellationToken);
+                await client.AuthenticateAsync(account, password, cancellationToken);
             }
             catch (Exception exception) when (IsGmailLoginRefusal(exception))
             {
@@ -361,15 +362,15 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
             await drafts.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
             await drafts.StatusAsync(StatusItems.Count, cancellationToken);
             var before = drafts.Count;
-            var uid = await drafts.AppendAsync(message, MessageFlags.Draft, DateTimeOffset.UtcNow, cancellationToken);
+            var uid = await drafts.AppendAsync(message, MessageFlags.Draft, cancellationToken);
             await drafts.StatusAsync(StatusItems.Count, cancellationToken);
             var id = uid.HasValue ? uid.Value.Id.ToString() : "";
             if (drafts.Count < before + 1 && id.Length == 0)
             {
-                throw new InvalidOperationException($"Gmail signed in as {settings.Username.Trim()} but did not add a message to {drafts.FullName}.");
+                throw new InvalidOperationException($"Gmail signed in as {account} on imap.gmail.com:993 but did not add a message to {drafts.FullName}.");
             }
 
-            return new GmailDraftReceipt(settings.Username.Trim(), drafts.FullName, id, drafts.Count, letter.To, letter.Subject);
+            return new GmailDraftReceipt(account, drafts.FullName, id, drafts.Count, letter.To, letter.Subject);
         }
         catch (Exception exception) when (exception is not InvalidOperationException and not OperationCanceledException)
         {
@@ -467,7 +468,7 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
             throw new InvalidOperationException("SMTP is not configured.");
         }
 
-        var password = protector.Unprotect(settings.ProtectedPassword);
+        var password = MailSafety.NormalizeAppPassword(protector.Unprotect(settings.ProtectedPassword));
         using var message = BuildMessage(letter, unsent: false);
         using var client = new SmtpClient();
         var options = settings.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;

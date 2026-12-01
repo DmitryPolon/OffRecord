@@ -451,6 +451,7 @@ public class GmailDraftTests
 
         Assert.Equal(DeliveryMode.GmailDrafts, saved.Delivery);
         Assert.True(saved.PlacesInGmail);
+        Assert.Equal("abcdefghijklmnop", MailSafety.NormalizeAppPassword("abcd efgh ijkl mnop"));
     }
 }
 
