@@ -57,7 +57,7 @@ pwsh src/OffRecord.Windows/bin/Debug/net8.0/playwright.ps1 install chromium
 
 The same `playwright.ps1` is in the API build folder. Run it with PowerShell on Linux and macOS too. A check still runs without Chromium, using a plain download, and the check screen says which one it used.
 
-On Windows, when `D:\` is available, the database, the mailbox key, the outbox, and `logs/unsubscribe.log` are created at `D:\Code\Code\OffRecord`. Unsubscribe failures and confirmation errors are appended to that log and listed on the Mail page. The app creates that folder on first launch. If `D:\` is missing, it uses `%LOCALAPPDATA%\OffRecord`. On Linux it uses `~/.local/share/OffRecord`. Set `OFFRECORD_HOME` to choose a different folder. The mailbox password is encrypted with a key in that same folder. It is not written into the letter log.
+On Windows, when `D:\` is available, the database, the mailbox key, the drafts folder, and `logs/unsubscribe.log` are created at `D:\Code\Code\OffRecord`. A draft is an `.eml` file marked unsent. Open it in your mail program and send it yourself. Unsubscribe failures and confirmation errors are appended to that log and listed on the Mail page. The app creates that folder on first launch. If `D:\` is missing, it uses `%LOCALAPPDATA%\OffRecord`. On Linux it uses `~/.local/share/OffRecord`. Set `OFFRECORD_HOME` to choose a different folder. The mailbox password is encrypted with a key in that same folder. It is not written into the letter log.
 
 ## Try it without mailing a broker
 
@@ -75,7 +75,7 @@ Then run the app:
 2. Run a report and mark one broker as listed.
 3. On Mail, leave delivery on **Outbox**.
 4. Record the removal request and open the letter.
-5. The same text is in the database and as an `.eml` file in the outbox folder.
+5. The same text is in the database and as an unsent `.eml` draft in the drafts folder. Open that file in your mail program and send it.
 
 To prove a real mailbox, add a broker whose address is your own inbox, switch delivery to SMTP, arm sending, and record one request. Brokers in the catalog are not written to until you mark them listed and arm sending.
 

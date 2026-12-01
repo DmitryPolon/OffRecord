@@ -1,6 +1,7 @@
 using System.Text.Json;
 using OffRecord.Application;
 using OffRecord.Domain;
+using OffRecord.Infrastructure;
 
 namespace OffRecord.Api;
 
@@ -138,6 +139,18 @@ public static class ApiEndpoints
         api.MapGet("/reports/{id:guid}/removals", (Guid id, RemovalService removals) =>
             Results.Ok(removals.ListForReport(id).Select(item => RemovalJson(item, includeBody: false))));
         api.MapGet("/removals/{id:guid}", (Guid id, RemovalService removals) => Results.Ok(RemovalJson(removals.Get(id), includeBody: true)));
+        api.MapGet("/removals/{id:guid}/draft", (Guid id, RemovalService removals) =>
+        {
+            var letter = removals.Get(id);
+            if (letter.Status == RemovalStatus.Requested)
+            {
+                throw new AppException("That note was marked by hand. There is no draft to open.");
+            }
+
+            var bytes = RemovalDispatcher.ToUnsentDraft(new ComposedLetter(letter.To, letter.From, letter.ReplyTo, letter.Subject, letter.Body));
+            var fileName = $"offrecord-{letter.BrokerId}.eml";
+            return Results.File(bytes, "message/rfc822", fileName);
+        });
         api.MapGet("/people/{id:guid}/removals", (Guid id, RemovalService removals) =>
             Results.Ok(removals.ListForPerson(id).Select(item => RemovalJson(item, includeBody: false))));
         api.MapGet("/people/{id:guid}/casefile", (Guid id, CaseFileService cases, ReportService reports) =>

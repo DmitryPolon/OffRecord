@@ -283,7 +283,7 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         var settings = database.GetMailSettings();
         if (settings.Delivery != DeliveryMode.Smtp || !settings.Armed)
         {
-            await WriteOutboxAsync(letter, cancellationToken);
+            await WriteDraftAsync(letter, cancellationToken);
             return new DispatchResult(DispatchOutcome.SavedToOutbox, null);
         }
 
@@ -291,15 +291,22 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         return new DispatchResult(DispatchOutcome.Sent, null);
     }
 
-    private async Task WriteOutboxAsync(ComposedLetter letter, CancellationToken cancellationToken)
+    public static byte[] ToUnsentDraft(ComposedLetter letter)
     {
-        var directory = Path.Combine(database.DataDirectory, "outbox");
+        using var message = BuildMessage(letter, unsent: true);
+        using var stream = new MemoryStream();
+        message.WriteTo(stream);
+        return stream.ToArray();
+    }
+
+    private async Task WriteDraftAsync(ComposedLetter letter, CancellationToken cancellationToken)
+    {
+        var directory = Path.Combine(database.DataDirectory, "drafts");
         Directory.CreateDirectory(directory);
-        var message = BuildMessage(letter);
         var name = $"{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}.eml";
         var path = Path.Combine(directory, name);
-        await using var stream = File.Create(path);
-        await message.WriteToAsync(stream, cancellationToken);
+        var bytes = ToUnsentDraft(letter);
+        await File.WriteAllBytesAsync(path, bytes, cancellationToken);
     }
 
     private async Task SendSmtpAsync(ComposedLetter letter, MailSettings settings, CancellationToken cancellationToken)
@@ -310,7 +317,7 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         }
 
         var password = protector.Unprotect(settings.ProtectedPassword);
-        using var message = BuildMessage(letter);
+        using var message = BuildMessage(letter, unsent: false);
         using var client = new SmtpClient();
         var options = settings.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
         await client.ConnectAsync(settings.Host, settings.Port, options, cancellationToken);
@@ -329,7 +336,7 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         }
     }
 
-    private static MimeMessage BuildMessage(ComposedLetter letter)
+    private static MimeMessage BuildMessage(ComposedLetter letter, bool unsent)
     {
         var message = new MimeMessage();
         message.From.Add(MailboxAddress.Parse(letter.From));
@@ -337,6 +344,11 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         message.ReplyTo.Add(MailboxAddress.Parse(letter.ReplyTo));
         message.Subject = letter.Subject;
         message.Body = new TextPart("plain") { Text = letter.Body };
+        if (unsent)
+        {
+            message.Headers.Add("X-Unsent", "1");
+        }
+
         return message;
     }
 }

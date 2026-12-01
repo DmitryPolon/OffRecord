@@ -201,7 +201,7 @@ function manualMarks(brokerId, finding, actions) {
 function statusPill(status) {
   const map = {
     sent: ["Sent", "clear"],
-    saved_to_outbox: ["Saved in the outbox", "warn"],
+    saved_to_outbox: ["Saved as a draft", "warn"],
     failed: ["Failed", "listed"],
     confirmed: ["Confirmed", "clear"],
     listed: ["Listed", "listed"],
@@ -225,13 +225,13 @@ function removalSentenceOne(saved, name) {
   if (saved.status === "sent") {
     return { error: false, text: `Emailed the removal request for ${who}. Requested removal is checked.` };
   }
-  return { error: false, text: `Saved the letter for ${who} in the outbox. Nothing was emailed. Requested removal is checked.` };
+  return { error: false, text: `Saved a draft for ${who}. Nothing was emailed. Open the draft and send it yourself. Requested removal is checked.` };
 }
 
 function removalSentence(batch) {
   if (!batch.recorded) return "No listed broker with a removal email was waiting.";
   const emailed = batch.sent ? `Emailed ${batch.sent}.` : "Nothing was emailed.";
-  const outbox = batch.outbox ? ` Saved ${batch.outbox} in the outbox.` : "";
+  const outbox = batch.outbox ? ` Saved ${batch.outbox} as drafts for you to send.` : "";
   const failed = batch.failed ? ` ${batch.failed} failed.` : "";
   const count = `${batch.recorded} listed broker${batch.recorded === 1 ? "" : "s"}`;
   return `Requested removal for ${count}. ${emailed}${outbox}${failed}`;
@@ -291,7 +291,7 @@ async function viewDesk() {
     el("p", { class: "lede" }, "A report asks each people-search site whether this person is listed. The check runs in the service. The page shows the answer. A later re-run checks again, and the letters stay on file."),
     desk.armed
       ? banner("Sending is armed. A re-run will email brokers that are still marked listed.")
-      : banner(`Sending is off. Removal requests are recorded ${desk.delivery === "outbox" ? "in the local outbox" : "only after you arm SMTP"}.`),
+      : banner(`Sending is off. Removal requests are saved ${desk.delivery === "outbox" ? "as drafts on this computer for you to send" : "only after you arm SMTP"}.`),
     el("p", { class: "meta" }, `${desk.brokerCount} brokers in the local catalog. Data stays in ${desk.dataDirectory}.`),
     cards,
   );
@@ -412,7 +412,7 @@ async function viewPerson(id) {
           const letterStatus = row.lastRemoval?.status === "sent"
             ? "sent"
             : row.lastRemoval?.status === "saved_to_outbox"
-              ? "outbox"
+              ? "draft"
               : row.lastRemoval?.status === "requested"
                 ? "requested removal"
                 : row.lastRemoval?.status === "confirmed"
@@ -865,7 +865,7 @@ async function viewReport(id) {
     const batch = await api(`/api/reports/${id}/removals`, { method: "POST" });
     location.hash = `#/reports/${id}`;
     await viewReport(id);
-    main.prepend(banner(`Recorded ${batch.recorded}. Sent ${batch.sent}. Outbox ${batch.outbox}. Failed ${batch.failed}.`));
+    main.prepend(banner(`Recorded ${batch.recorded}. Sent ${batch.sent}. Drafts ${batch.outbox}. Failed ${batch.failed}.`));
   }
 
   main.replaceChildren(
@@ -897,6 +897,8 @@ async function viewLetter(id) {
     el("p", {}, statusPill(letter.status)),
     el("p", { class: "meta" }, `${when(letter.createdAt)} · To ${letter.to} · From ${letter.from}`),
     letter.error ? banner(letter.error, "error") : "",
+    letter.status === "saved_to_outbox" ? el("p", {}, el("a", { class: "btn", href: `/api/removals/${letter.id}/draft` }, "Open draft")) : null,
+    letter.status === "saved_to_outbox" ? el("p", { class: "meta" }, "Nothing was emailed. Open the draft in your mail program and send it.") : null,
     confirmationForm(letter),
     el("h2", {}, letter.subject),
     el("pre", { class: "letter" }, letter.body || ""),
@@ -1003,7 +1005,7 @@ async function viewMail() {
   const form = el("form", { class: "stack" },
     el("div", { class: "fields" },
       field("Delivery", el("select", { name: "delivery" },
-        option("outbox", "Outbox on this computer", mail.delivery),
+        option("outbox", "Drafts on this computer", mail.delivery),
         option("smtp", "SMTP", mail.delivery))),
       field("SMTP host", input("host", mail.host || "smtp.gmail.com")),
       field("Port", input("port", String(mail.port || 587), "number")),
@@ -1013,7 +1015,7 @@ async function viewMail() {
     ),
     el("label", { class: "check" }, el("input", { type: "checkbox", name: "armed", checked: mail.armed ? "checked" : null }), "Arm sending. Scheduled re-runs will email brokers still marked listed."),
     el("p", { class: "meta" }, "Port 465 uses implicit TLS. Other ports use STARTTLS. A connection without TLS is refused. The password is encrypted in the local data folder and is not shown again."),
-    el("p", { class: "meta" }, `Database and outbox: ${mail.dataDirectory}`),
+    el("p", { class: "meta" }, `Drafts are saved in the drafts folder under ${mail.dataDirectory}. Open one and send it from your mail program.`),
     el("button", { class: "btn", type: "submit" }, "Save mail"),
   );
   form.addEventListener("submit", async (event) => {
@@ -1032,7 +1034,7 @@ async function viewMail() {
   });
   main.replaceChildren(
     el("h1", {}, "Mail"),
-    el("p", { class: "lede" }, "Leave delivery on the outbox until you have read a letter. To prove the mailbox works, add a broker whose address is your own inbox, arm sending, and record one request."),
+    el("p", { class: "lede" }, "Leave delivery on Drafts. OffRecord saves each letter for you to send. It does not log into Gmail, because Gmail requires an app password before it will accept a draft or a sent message."),
     el("div", { class: "panel" }, form),
     el("h2", {}, "Unsubscribe and confirmation log"),
     el("p", { class: "meta" }, `Errors are appended to logs/unsubscribe.log under ${mail.dataDirectory}.`),

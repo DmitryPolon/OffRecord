@@ -130,7 +130,8 @@ public class CatalogAndStoreTests
         Assert.NotNull(stored);
         Assert.Contains("jane.doe@example.com", stored!.Body);
         Assert.Contains("Spokeo", stored.Body);
-        Assert.True(File.Exists(Directory.GetFiles(Path.Combine(home, "outbox"), "*.eml").Single()));
+        var draft = Directory.GetFiles(Path.Combine(home, "drafts"), "*.eml").Single();
+        Assert.Contains("X-Unsent: 1", File.ReadAllText(draft));
         var noted = removals.Confirm(stored.Id, confirmed: false, note: "The mailbox rejected the address.");
         Assert.Equal("The mailbox rejected the address.", noted.Error);
         var log = File.ReadAllText(Path.Combine(home, "logs", "unsubscribe.log"));
