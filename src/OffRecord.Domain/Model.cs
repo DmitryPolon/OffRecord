@@ -25,6 +25,7 @@ public enum RemovalStatus
     Sent,
     SavedToOutbox,
     Failed,
+    Requested,
 }
 
 public enum Frequency

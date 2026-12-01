@@ -433,6 +433,48 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
         return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
     }
 
+    public void Note(Guid reportId, string brokerId, bool requested)
+    {
+        var report = database.FindReport(reportId) ?? throw new AppException("That report is not on file.", 404);
+        var person = database.FindPerson(report.PersonId) ?? throw new AppException("That person is not on file.", 404);
+        var id = brokerId.Trim();
+        var broker = database.FindBroker(id) ?? throw new AppException("That broker is not on file.", 404);
+        if (report.Findings.All(finding => !finding.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new AppException("That broker is not on this report.", 404);
+        }
+
+        if (!requested)
+        {
+            database.DeleteRequestedRemoval(report.Id, id);
+            return;
+        }
+
+        var already = database.ListRemovals(null, report.Id)
+            .Any(removal => removal.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (already)
+        {
+            return;
+        }
+
+        var reply = person.Emails.FirstOrDefault() ?? "outbox@offrecord.local";
+        database.SaveRemoval(new RemovalRequest
+        {
+            Id = Guid.NewGuid(),
+            PersonId = person.Id,
+            ReportId = report.Id,
+            BrokerId = broker.Id,
+            BrokerName = broker.Name,
+            CreatedAt = DateTimeOffset.UtcNow,
+            To = string.IsNullOrWhiteSpace(broker.Email) ? (broker.OptOutUrl ?? "opt-out page") : broker.Email,
+            From = reply,
+            ReplyTo = reply,
+            Subject = $"Removal requested for {person.FullName}",
+            Body = "Removal requested by hand. No letter was sent from OffRecord.",
+            Status = RemovalStatus.Requested,
+        });
+    }
+
     public RemovalRequest Get(Guid id) => database.FindRemoval(id) ?? throw new AppException("That letter is not on file.", 404);
 
     public IReadOnlyList<RemovalRequest> ListForPerson(Guid personId) => database.ListRemovals(personId, null);

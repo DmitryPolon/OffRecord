@@ -104,6 +104,11 @@ public static class ApiEndpoints
         });
         api.MapPut("/reports/{id:guid}/findings/{brokerId}", (Guid id, string brokerId, FindingBody body, ReportService reports) =>
             Results.Ok(ReportJson(reports.Correct(id, brokerId, body.Result ?? ""))));
+        api.MapPut("/reports/{id:guid}/findings/{brokerId}/removal", (Guid id, string brokerId, RemovalNoteBody body, RemovalService removals) =>
+        {
+            removals.Note(id, brokerId, body.Requested);
+            return Results.NoContent();
+        });
         api.MapGet("/reports/{id:guid}", (Guid id, ReportService reports) => Results.Ok(ReportJson(reports.Get(id))));
         api.MapPost("/reports/{id:guid}/preview", (Guid id, RemovalService removals) =>
             Results.Ok(removals.Preview(id)));
@@ -316,6 +321,8 @@ public sealed record PersonBody(
 public sealed record BrokerBody(string? Name, string? Email, string? Website, string? OptOutUrl, string? Region, string? Category);
 
 public sealed record VisibilityBody(bool Hidden);
+
+public sealed record RemovalNoteBody(bool Requested);
 public sealed record FindingBody(string? BrokerId, string? Result);
 public sealed record ReportBody(List<FindingBody>? Findings);
 public sealed record ScheduleBody(bool Enabled, DateOnly? StartDate, string? Frequency);

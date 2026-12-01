@@ -261,6 +261,38 @@ public class ListingTests
     }
 }
 
+public class HandMarkTests
+{
+    [Fact]
+    public void A_checkbox_records_a_removal_request_without_sending_a_letter()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "offrecord-tests", Guid.NewGuid().ToString("N"));
+        var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
+        database.Migrate();
+        database.AddBroker(new Broker
+        {
+            Id = "spokeo",
+            Name = "Spokeo",
+            Email = "privacy@spokeo.com",
+            OptOutUrl = "https://www.spokeo.com/optout",
+            Region = "us",
+            Category = "people-search",
+        });
+        var person = new PeopleService(database).Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, null, null, null, null, null, null, "generic"));
+        var report = new ReportService(database, new TestClock(new DateOnly(2026, 5, 4)), new ScriptedProbe())
+            .FileManual(person.Id, [new FindingInput("spokeo", "not_listed")]);
+        var removals = new RemovalService(database, new RemovalDispatcher(database, new FileSecretProtector(home))) { Gap = TimeSpan.Zero };
+
+        removals.Note(report.Id, "spokeo", true);
+        var stored = database.ListRemovals(person.Id, report.Id);
+        Assert.Equal(RemovalStatus.Requested, Assert.Single(stored).Status);
+        Assert.False(database.ReportHasRemovals(report.Id));
+
+        removals.Note(report.Id, "spokeo", false);
+        Assert.Empty(database.ListRemovals(person.Id, report.Id));
+    }
+}
+
 file sealed class ScriptedProbe : IBrokerListingProbe
 {
     public Task<ListingCheck> CheckAsync(Person person, Broker broker, CancellationToken cancellationToken)

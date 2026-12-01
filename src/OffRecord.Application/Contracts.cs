@@ -75,6 +75,7 @@ public interface IOffRecordDatabase
     RemovalRequest? FindRemoval(Guid id);
     IReadOnlyList<RemovalRequest> ListRemovals(Guid? personId, Guid? reportId);
     bool ReportHasRemovals(Guid reportId);
+    void DeleteRequestedRemoval(Guid reportId, string brokerId);
 
     MailSettings GetMailSettings();
     void SaveMailSettings(MailSettings settings);

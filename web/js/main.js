@@ -47,42 +47,44 @@ function answerPill(result, checkedUrl) {
   return statusPill(result);
 }
 
-function manualMarks(reportId, brokerId, result, onMarked, onHidden) {
+function manualMarks(brokerId, finding, actions) {
   const listed = el("input", { type: "checkbox" });
   const notListed = el("input", { type: "checkbox" });
+  const removal = el("input", { type: "checkbox" });
   const hide = el("input", { type: "checkbox" });
-  listed.checked = result === "listed";
-  notListed.checked = result === "not_listed";
-  async function mark(next) {
-    await api(`/api/reports/${reportId}/findings/${encodeURIComponent(brokerId)}`, {
-      method: "PUT",
-      body: JSON.stringify({ result: next }),
-    });
-    onMarked(next);
-  }
+  listed.checked = finding.result === "listed";
+  notListed.checked = finding.result === "not_listed";
+  removal.checked = !!finding.removalRequested;
   listed.addEventListener("change", () => {
     if (!listed.checked) {
       listed.checked = true;
       return;
     }
-    mark("listed").catch((error) => main.prepend(banner(error.message, "error")));
+    actions.onResult("listed").catch((error) => main.prepend(banner(error.message, "error")));
   });
   notListed.addEventListener("change", () => {
     if (!notListed.checked) {
       notListed.checked = true;
       return;
     }
-    mark("not_listed").catch((error) => main.prepend(banner(error.message, "error")));
+    actions.onResult("not_listed").catch((error) => main.prepend(banner(error.message, "error")));
+  });
+  removal.addEventListener("change", () => {
+    actions.onRemoval(removal.checked).catch((error) => {
+      removal.checked = !removal.checked;
+      main.prepend(banner(error.message, "error"));
+    });
   });
   hide.addEventListener("change", () => {
     api(`/api/brokers/${encodeURIComponent(brokerId)}/visibility`, {
       method: "PUT",
       body: JSON.stringify({ hidden: true }),
-    }).then(onHidden).catch((error) => main.prepend(banner(error.message, "error")));
+    }).then(actions.onHidden).catch((error) => main.prepend(banner(error.message, "error")));
   });
   return el("div", { class: "row" },
     el("label", { class: "check" }, listed, "Manual: listed"),
     el("label", { class: "check" }, notListed, "Manual: not listed"),
+    el("label", { class: "check" }, removal, "Requested to remove"),
     el("label", { class: "check" }, hide, "Do not show again"));
 }
 
@@ -347,16 +349,82 @@ async function viewNewReport(personId) {
     api(`/api/people/${personId}`),
     api("/api/brokers"),
   ]);
-  const targets = brokers.filter((broker) => broker.searchUrl && !broker.hidden);
+  const searchable = brokers.filter((broker) => broker.searchUrl);
+  const hiddenSearch = searchable.filter((broker) => broker.hidden).length;
+  const targets = searchable.filter((broker) => !broker.hidden);
   const rows = new Map();
   const list = el("div", { class: "panel" });
+  let savedReportId = null;
+  const latest = new Map();
+  const pending = new Map();
+
+  function actionsFor(brokerId, finding) {
+    return {
+      onResult: async (next) => {
+        const updated = { ...finding, result: next, detail: "You marked this by hand.", removalRequested: !!finding.removalRequested };
+        if (!savedReportId) {
+          pending.set(brokerId, { ...(pending.get(brokerId) || {}), result: next });
+          paint(brokerId, updated);
+          return;
+        }
+        await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ result: next }),
+        });
+        paint(brokerId, updated);
+      },
+      onRemoval: async (requested) => {
+        const updated = { ...finding, removalRequested: requested };
+        if (!savedReportId) {
+          pending.set(brokerId, { ...(pending.get(brokerId) || {}), removalRequested: requested });
+          paint(brokerId, updated);
+          return;
+        }
+        await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}/removal`, {
+          method: "PUT",
+          body: JSON.stringify({ requested }),
+        });
+        paint(brokerId, updated);
+      },
+      onHidden: () => rows.get(brokerId)?.remove(),
+    };
+  }
+
+  function paint(brokerId, finding) {
+    const previous = latest.get(brokerId);
+    const intent = pending.get(brokerId);
+    const merged = {
+      ...finding,
+      result: intent?.result || finding.result,
+      detail: intent?.result ? "You marked this by hand." : finding.detail,
+      removalRequested: finding.removalRequested ?? intent?.removalRequested ?? previous?.removalRequested ?? false,
+    };
+    latest.set(brokerId, merged);
+    const broker = targets.find((item) => item.id === brokerId);
+    const row = rows.get(brokerId);
+    if (!row) return;
+    const detail = merged.detail && merged.detail !== "Checking…" ? merged.detail : (merged.checkedUrl ? "" : "Checking…");
+    row.replaceChildren(
+      el("div", {},
+        el("strong", {}, broker?.name || merged.name || brokerId),
+        " ",
+        merged.checkedUrl || merged.result !== "not_checked" ? answerPill(merged.result, merged.checkedUrl) : el("span", { class: "pill idle" }, "Checking"),
+        detail ? el("div", { class: "tiny" }, detail) : null,
+        merged.checkedUrl ? el("div", {}, el("a", { href: merged.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null),
+      manualMarks(brokerId, merged, actionsFor(brokerId, merged)),
+    );
+    if (merged.result === "listed") {
+      list.prepend(row);
+    }
+  }
+
   for (const broker of targets) {
-    const row = el("div", { class: "broker-row" },
-      el("div", {}, el("strong", {}, broker.name), el("div", { class: "tiny" }, `${broker.category} · Checking…`)));
+    const row = el("div", { class: "broker-row" });
     rows.set(broker.id, row);
     list.append(row);
+    paint(broker.id, { brokerId: broker.id, name: broker.name, result: "not_checked", detail: "Checking…", checkedUrl: null, removalRequested: false });
   }
-  const summary = el("p", { class: "meta" }, `Checking ${targets.length} sites that publish a name search. Removal and unsubscribe addresses stay on the broker list. Results appear as each site answers.`);
+  const summary = el("p", { class: "meta" }, `Checking ${targets.length} name-search sites out of ${brokers.length} brokers. ${brokers.length - searchable.length} have only a removal or unsubscribe address and are not opened.${hiddenSearch ? ` ${hiddenSearch} name-search sites are hidden.` : ""} Results appear as each site answers.`);
   main.replaceChildren(
     el("p", { class: "meta" }, el("a", { href: `#/people/${personId}` }, "Back to the file")),
     el("h1", {}, `Check ${person.fullName}`),
@@ -365,28 +433,22 @@ async function viewNewReport(personId) {
     list,
   );
 
-  let savedReportId = null;
-  const latest = new Map();
-
-  function paint(brokerId, finding) {
-    latest.set(brokerId, finding);
-    const broker = targets.find((item) => item.id === brokerId);
-    const row = rows.get(brokerId);
-    if (!row) return;
-    row.replaceChildren(
-      el("div", {},
-        el("strong", {}, broker?.name || finding.name || brokerId),
-        " ",
-        answerPill(finding.result, finding.checkedUrl),
-        el("div", { class: "tiny" }, finding.detail || ""),
-        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null),
-      savedReportId ? manualMarks(savedReportId, brokerId, finding.result, (next) => {
-        paint(brokerId, { ...finding, result: next, detail: "You marked this by hand." });
-      }, () => row.remove()) : null,
-    );
-    if (finding.result === "listed") {
-      list.prepend(row);
+  async function flushPending() {
+    for (const [brokerId, intent] of pending) {
+      if (intent.result) {
+        await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ result: intent.result }),
+        });
+      }
+      if (intent.removalRequested !== undefined) {
+        await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}/removal`, {
+          method: "PUT",
+          body: JSON.stringify({ requested: intent.removalRequested }),
+        });
+      }
     }
+    pending.clear();
   }
 
   try {
@@ -428,6 +490,7 @@ async function viewNewReport(personId) {
         break;
       }
     }
+    if (savedReportId && pending.size) await flushPending();
     for (const [brokerId, finding] of latest) paint(brokerId, finding);
     const counted = [...seen.values()];
     summary.textContent = `${counted.filter((result) => result === "listed").length} listed this name. ${counted.filter((result) => result === "not_listed").length} reported no record. ${counted.filter((result) => result === "not_checked").length} opened a page but gave no answer. Use the boxes to mark a page you opened yourself, or hide a site that asks for money or registration.`;
@@ -462,7 +525,23 @@ async function viewReport(id) {
         el("div", { class: "tiny" }, finding.detail || broker?.email || "No removal email. Use the opt-out page."),
         finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null,
         broker?.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null),
-      manualMarks(id, finding.brokerId, finding.result, () => viewReport(id), () => viewReport(id)));
+      manualMarks(finding.brokerId, { ...finding, removalRequested: removals.some((removal) => removal.brokerId === finding.brokerId) }, {
+        onResult: async (next) => {
+          await api(`/api/reports/${id}/findings/${encodeURIComponent(finding.brokerId)}`, {
+            method: "PUT",
+            body: JSON.stringify({ result: next }),
+          });
+          await viewReport(id);
+        },
+        onRemoval: async (requested) => {
+          await api(`/api/reports/${id}/findings/${encodeURIComponent(finding.brokerId)}/removal`, {
+            method: "PUT",
+            body: JSON.stringify({ requested }),
+          });
+          await viewReport(id);
+        },
+        onHidden: () => viewReport(id),
+      }));
   }
 
   async function preview() {
@@ -525,10 +604,19 @@ async function viewBrokers() {
   const brokers = await api("/api/brokers");
   const list = el("div");
   const query = el("input", { type: "search", placeholder: "Search the catalog" });
+  const kind = el("select", {},
+    el("option", { value: "all" }, "All brokers"),
+    el("option", { value: "search" }, "Name search only"),
+    el("option", { value: "removal" }, "Removal address only"));
+  const nameSearch = brokers.filter((broker) => broker.searchUrl).length;
   function paint() {
     const needle = query.value.trim().toLowerCase();
-    const matched = brokers.filter((broker) => `${broker.name} ${broker.email} ${broker.category} ${broker.optOutUrl || ""}`.toLowerCase().includes(needle)).slice(0, 80);
-    list.replaceChildren(el("p", { class: "meta" }, `${brokers.length} in the catalog. Showing ${matched.length}.`), ...matched.map((broker) => el("div", { class: "broker-row" },
+    const matched = brokers.filter((broker) => {
+      if (kind.value === "search" && !broker.searchUrl) return false;
+      if (kind.value === "removal" && broker.searchUrl) return false;
+      return `${broker.name} ${broker.email} ${broker.category} ${broker.optOutUrl || ""}`.toLowerCase().includes(needle);
+    });
+    list.replaceChildren(el("p", { class: "meta" }, `${brokers.length} in the catalog. ${nameSearch} are opened by a name check. Showing ${matched.length}.`), ...matched.map((broker) => el("div", { class: "broker-row" },
       el("div", {},
         el("strong", {}, broker.name),
         broker.custom ? el("span", { class: "pill idle" }, "Added by you") : null,
@@ -549,6 +637,7 @@ async function viewBrokers() {
         })(), "Do not show again") : null))));
   }
   query.addEventListener("input", paint);
+  kind.addEventListener("change", paint);
   paint();
   const form = el("form", { class: "fields" },
     field("Name", input("name")),
@@ -573,7 +662,7 @@ async function viewBrokers() {
     el("h1", {}, "Brokers"),
     el("p", { class: "lede" }, "Name-search pages come from the v4 broker file. Removal and unsubscribe addresses from that file and from digisamroc/eraser are kept on this computer. Add a broker if someone you care about is missing."),
     el("div", { class: "panel" }, el("h2", {}, "Add one"), form),
-    el("div", { class: "searchbar" }, query),
+    el("div", { class: "searchbar" }, query, kind),
     el("div", { class: "panel" }, list),
   );
 }

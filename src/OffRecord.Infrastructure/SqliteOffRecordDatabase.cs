@@ -402,7 +402,15 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
     });
 
     public bool ReportHasRemovals(Guid reportId) => Locked(connection =>
-        ScalarInt(connection, "SELECT COUNT(*) FROM removal_requests WHERE report_id = $id", ("$id", reportId.ToString())) > 0);
+        ScalarInt(connection, "SELECT COUNT(*) FROM removal_requests WHERE report_id = $id AND status != 'requested'", ("$id", reportId.ToString())) > 0);
+
+    public void DeleteRequestedRemoval(Guid reportId, string brokerId) => Locked(connection =>
+    {
+        Execute(connection, """
+            DELETE FROM removal_requests
+            WHERE report_id = $report AND broker_id = $broker COLLATE NOCASE AND status = 'requested'
+            """, ("$report", reportId.ToString()), ("$broker", brokerId));
+    });
 
     public MailSettings GetMailSettings() => Locked(connection =>
     {
@@ -649,6 +657,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         {
             "sent" => RemovalStatus.Sent,
             "saved_to_outbox" => RemovalStatus.SavedToOutbox,
+            "requested" => RemovalStatus.Requested,
             _ => RemovalStatus.Failed,
         };
         return new RemovalRequest
