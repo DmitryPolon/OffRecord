@@ -192,8 +192,8 @@ function manualMarks(brokerId, finding, actions) {
     });
   });
   return el("div", { class: "marks" },
-    el("label", { class: "check" }, listed, "Manual: listed"),
-    el("label", { class: "check" }, notListed, "Manual: not listed"),
+    el("label", { class: "check" }, listed, "Listed"),
+    el("label", { class: "check" }, notListed, "Not listed"),
     el("label", { class: "check" }, removal, "Requested removal"),
     el("label", { class: "check" }, hide, "Do not show again"));
 }
@@ -215,6 +215,26 @@ function statusPill(status) {
   };
   const [label, kind] = map[status] || [status, "idle"];
   return el("span", { class: `pill ${kind}` }, label);
+}
+
+function removalSentenceOne(saved, name) {
+  const who = saved.brokerName || name;
+  if (saved.status === "failed" || saved.error) {
+    return { error: true, text: `${who}: ${saved.error || "The removal did not go out."}` };
+  }
+  if (saved.status === "sent") {
+    return { error: false, text: `Emailed the removal request for ${who}. Requested removal is checked.` };
+  }
+  return { error: false, text: `Saved the letter for ${who} in the outbox. Nothing was emailed. Requested removal is checked.` };
+}
+
+function removalSentence(batch) {
+  if (!batch.recorded) return "No listed broker with a removal email was waiting.";
+  const emailed = batch.sent ? `Emailed ${batch.sent}.` : "Nothing was emailed.";
+  const outbox = batch.outbox ? ` Saved ${batch.outbox} in the outbox.` : "";
+  const failed = batch.failed ? ` ${batch.failed} failed.` : "";
+  const count = `${batch.recorded} listed broker${batch.recorded === 1 ? "" : "s"}`;
+  return `Requested removal for ${count}. ${emailed}${outbox}${failed}`;
 }
 
 function banner(text, kind) {
@@ -536,7 +556,7 @@ async function viewNewReport(personId) {
     const intent = pending.get(brokerId);
     const merged = {
       ...finding,
-      result: intent?.result || finding.result,
+      result: intent?.result || (finding.result === "not_checked" && previous?.result && previous.result !== "not_checked" ? previous.result : finding.result),
       detail: intent?.result ? "You marked this by hand." : finding.detail,
       removalRequested: finding.removalRequested ?? intent?.removalRequested ?? previous?.removalRequested ?? false,
     };
@@ -623,6 +643,8 @@ async function viewNewReport(personId) {
     el("p", { class: "lede" }, "Every broker is in this list. Listed means that site's public name page showed a record for this name. Do not show again is a separate list."),
     engineNote,
     summary,
+    el("div", { class: "row" },
+      el("button", { class: "btn", type: "button", onclick: () => removeListed().catch((error) => main.prepend(banner(error.message, "error"))) }, "Remove all listed")),
     el("div", { class: "searchbar" }, show),
     list,
   );
@@ -636,20 +658,38 @@ async function viewNewReport(personId) {
     try {
       const saved = await api(`/api/reports/${savedReportId}/removals/${encodeURIComponent(brokerId)}`, { method: "POST" });
       const current = latest.get(brokerId) || {};
-      paint(brokerId, { ...current, removalRequested: true, detail: saved.error || "Removal recorded." });
-      main.prepend(saved.error ? banner(`${name}: ${saved.error}`, "error") : banner(`Removal recorded for ${name}.`));
+      paint(brokerId, { ...current, removalRequested: true });
+      const outcome = removalSentenceOne(saved, name);
+      main.prepend(banner(outcome.text, outcome.error ? "error" : ""));
     } catch (error) {
       main.prepend(banner(error.message, "error"));
     }
   }
 
+  async function removeListed() {
+    if (!savedReportId) {
+      main.prepend(banner("The check is still running. Remove all listed after it finishes.", "error"));
+      return;
+    }
+    const batch = await api(`/api/reports/${savedReportId}/removals/listed`, { method: "POST" });
+    for (const removal of batch.removals || []) {
+      const current = latest.get(removal.brokerId) || {};
+      paint(removal.brokerId, { ...current, removalRequested: true });
+    }
+    main.prepend(banner(removalSentence(batch), batch.failed && !batch.sent && !batch.outbox ? "error" : ""));
+  }
+
   async function flushPending() {
     for (const [brokerId, intent] of pending) {
       if (intent.result) {
-        await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}`, {
-          method: "PUT",
-          body: JSON.stringify({ result: intent.result }),
-        });
+        try {
+          await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}`, {
+            method: "PUT",
+            body: JSON.stringify({ result: intent.result }),
+          });
+        } catch (error) {
+          main.prepend(banner(error.message, "error"));
+        }
       }
       if (intent.removalRequested !== undefined) {
         try {
@@ -762,16 +802,16 @@ async function viewReport(id) {
       }));
   }
 
-  const findingByBroker = new Map(report.findings.map((finding) => [finding.brokerId, finding]));
+  const findingByBroker = new Map(report.findings.map((finding) => [finding.brokerId.toLowerCase(), finding]));
   const entries = brokers.map((broker) => {
-    const finding = findingByBroker.get(broker.id);
+    const finding = findingByBroker.get(broker.id.toLowerCase());
     return {
       finding: {
         brokerId: broker.id,
         result: finding?.result || "not_checked",
         detail: finding?.detail || (broker.searchUrl ? "Not on this report." : "Removal or unsubscribe address only. Not opened by the name check."),
         checkedUrl: finding?.checkedUrl || null,
-        removalRequested: !!finding?.removalRequested || removals.some((removal) => removal.brokerId === broker.id),
+        removalRequested: !!finding?.removalRequested || removals.some((removal) => removal.brokerId.toLowerCase() === broker.id.toLowerCase()),
         hidden: !!broker.hidden,
       },
       name: broker.name,
@@ -801,7 +841,14 @@ async function viewReport(id) {
   async function removeOne(brokerId) {
     const saved = await api(`/api/reports/${id}/removals/${encodeURIComponent(brokerId)}`, { method: "POST" });
     await viewReport(id);
-    main.prepend(saved.error ? banner(`${saved.brokerName}: ${saved.error}`, "error") : banner(`Removal recorded for ${saved.brokerName}.`));
+    const outcome = removalSentenceOne(saved);
+    main.prepend(banner(outcome.text, outcome.error ? "error" : ""));
+  }
+
+  async function removeListed() {
+    const batch = await api(`/api/reports/${id}/removals/listed`, { method: "POST" });
+    await viewReport(id);
+    main.prepend(banner(removalSentence(batch), batch.failed && !batch.sent && !batch.outbox ? "error" : ""));
   }
 
   async function preview() {
@@ -827,7 +874,8 @@ async function viewReport(id) {
     el("p", { class: "lede" }, `${report.trigger === "scheduled" ? "Scheduled re-run" : "Report"}. ${report.listed} listed, ${report.notListed} not listed, ${report.notChecked} not checked.`),
     el("div", { class: "row" },
       el("button", { class: "btn secondary", type: "button", onclick: () => preview().catch((error) => previewBox.replaceChildren(banner(error.message, "error"))) }, "Read the letters"),
-      el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests")),
+      el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests"),
+      el("button", { class: "btn", type: "button", onclick: () => removeListed().catch((error) => main.prepend(banner(error.message, "error"))) }, "Remove all listed")),
     previewBox,
     el("div", { class: "searchbar" }, show),
     el("p", { class: "meta" }, "Every broker is listed. Do not show again stays out of the other sorts."),

@@ -288,7 +288,7 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
 
     public SearchReport Correct(Guid reportId, string brokerId, string result)
     {
-        var report = Get(reportId);
+        _ = Get(reportId);
         var parsed = Parsing.Finding(result);
         if (parsed == FindingResult.NotChecked)
         {
@@ -296,11 +296,7 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
         }
 
         var id = brokerId.Trim();
-        if (report.Findings.All(finding => !finding.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new AppException("That broker is not on this report.", 404);
-        }
-
+        _ = database.FindBroker(id) ?? throw new AppException("That broker is not on file.", 404);
         database.UpdateFinding(reportId, id, parsed, "You marked this by hand.");
         return Get(reportId);
     }
@@ -383,20 +379,53 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             throw new AppException("Sending is off. Arm it on the Mail page, or switch delivery to the outbox to record letters without mailing them.");
         }
 
+        var (saved, sent, outbox, failed) = await DispatchAsync(person, report, listed, cancellationToken);
+        return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
+    }
+
+    public async Task<RemovalBatch> SendListedAsync(Guid reportId, CancellationToken cancellationToken)
+    {
+        var settings = database.GetMailSettings();
+        if (settings.Delivery == DeliveryMode.Smtp && !settings.Armed)
+        {
+            throw new AppException("Sending is off. Arm it on the Mail page, or switch delivery to the outbox to record letters without mailing them.");
+        }
+
+        var (person, report, listed) = Load(reportId);
+        var done = database.ListRemovals(null, report.Id)
+            .Where(removal => removal.Status != RemovalStatus.Requested)
+            .Select(removal => removal.BrokerId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ready = listed
+            .Where(broker => !string.IsNullOrWhiteSpace(broker.Email) && !done.Contains(broker.Id))
+            .ToList();
+        var (saved, sent, outbox, failed) = await DispatchAsync(person, report, ready, cancellationToken);
+        return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
+    }
+
+    private async Task<(List<RemovalRequest> Saved, int Sent, int Outbox, int Failed)> DispatchAsync(
+        Person person,
+        SearchReport report,
+        IReadOnlyList<Broker> brokers,
+        CancellationToken cancellationToken)
+    {
+        var settings = database.GetMailSettings();
+        var pause = settings.Delivery == DeliveryMode.Smtp && settings.Armed && Gap > TimeSpan.Zero;
         var from = FromAddress();
         var saved = new List<RemovalRequest>();
         var sent = 0;
         var outbox = 0;
         var failed = 0;
-        for (var index = 0; index < listed.Count; index++)
+        for (var index = 0; index < brokers.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (index > 0 && Gap > TimeSpan.Zero)
+            if (index > 0 && pause)
             {
                 await Task.Delay(Gap, cancellationToken);
             }
 
-            var broker = listed[index];
+            var broker = brokers[index];
+            database.SetRemovalRequested(report.Id, broker.Id, true);
             ComposedLetter letter;
             try
             {
@@ -405,7 +434,7 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             catch (InvalidOperationException exception)
             {
                 var message = SafeError(exception);
-                saved.Add(Store(person, report, broker, new ComposedLetter(broker.Email, from, person.Emails[0], "(not sent)", ""), RemovalStatus.Failed, message));
+                saved.Add(Store(person, report, broker, new ComposedLetter(broker.Email, from, person.Emails.FirstOrDefault() ?? from, "(not sent)", ""), RemovalStatus.Failed, message));
                 log.Write("unsubscribe", broker.Name, "failed", message);
                 failed++;
                 continue;
@@ -435,7 +464,7 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             }
         }
 
-        return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
+        return (saved, sent, outbox, failed);
     }
 
     public async Task<RemovalRequest> SendOneAsync(Guid reportId, string brokerId, CancellationToken cancellationToken)

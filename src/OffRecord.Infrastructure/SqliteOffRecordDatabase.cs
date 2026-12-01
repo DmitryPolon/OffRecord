@@ -294,10 +294,21 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         command.Parameters.AddWithValue("$detail", detail);
         command.Parameters.AddWithValue("$report", reportId.ToString());
         command.Parameters.AddWithValue("$broker", brokerId);
-        if (command.ExecuteNonQuery() == 0)
+        if (command.ExecuteNonQuery() > 0)
         {
-            throw new AppException("That broker is not on this report.", 404);
+            return;
         }
+
+        using var insert = connection.CreateCommand();
+        insert.CommandText = """
+            INSERT INTO search_findings (report_id, broker_id, result, detail, checked_url, removal_requested)
+            VALUES ($report, $broker, $result, $detail, NULL, 0)
+            """;
+        insert.Parameters.AddWithValue("$report", reportId.ToString());
+        insert.Parameters.AddWithValue("$broker", brokerId);
+        insert.Parameters.AddWithValue("$result", Parsing.FindingName(result));
+        insert.Parameters.AddWithValue("$detail", detail);
+        insert.ExecuteNonQuery();
     });
 
     public void SetRemovalRequested(Guid reportId, string brokerId, bool requested) => Locked(connection =>

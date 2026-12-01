@@ -249,8 +249,10 @@ def main() -> None:
         added += 1
 
     catalog.sort(key=lambda item: item["name"].lower())
+    if "411-ca" in by_id:
+        by_id["411-ca"]["website"] = "https://www.canada411.ca/"
     payload = {
-        "id": "cvs0-v4-2026-11-23+eraser",
+        "id": "cvs0-v4-2026-11-23+eraser+411ca-site",
         "source": "https://github.com/cvs0/data-brokers-list/blob/main/data/v4/brokers.json checked 2026-11-23, plus removal and unsubscribe addresses from https://github.com/digisamroc/eraser/blob/main/data/brokers.yaml",
         "brokers": catalog,
     }

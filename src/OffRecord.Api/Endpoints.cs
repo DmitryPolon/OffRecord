@@ -115,6 +115,18 @@ public static class ApiEndpoints
             Results.Ok(removals.Preview(id)));
         api.MapPost("/reports/{id:guid}/removals", (Guid id, bool? again, RemovalService removals, CancellationToken cancellationToken) =>
             Send(removals, id, again ?? false, cancellationToken));
+        api.MapPost("/reports/{id:guid}/removals/listed", async (Guid id, RemovalService removals, CancellationToken cancellationToken) =>
+        {
+            var batch = await removals.SendListedAsync(id, cancellationToken);
+            return Results.Ok(new
+            {
+                batch.Recorded,
+                batch.Sent,
+                batch.Outbox,
+                batch.Failed,
+                removals = batch.Removals.Select(item => RemovalJson(item, includeBody: false)),
+            });
+        });
         api.MapPost("/reports/{id:guid}/removals/{brokerId}", async (Guid id, string brokerId, RemovalService removals, CancellationToken cancellationToken) =>
         {
             var saved = await removals.SendOneAsync(id, brokerId, cancellationToken);

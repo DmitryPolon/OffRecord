@@ -101,6 +101,7 @@ public class CatalogAndStoreTests
     {
         var catalog = BrokerCatalogImporter.ReadCatalog();
         Assert.Contains(catalog, broker => broker.Id == "spokeo" && broker.Email == "privacy@spokeo.com" && broker.OptOutUrl == "https://www.spokeo.com/optout" && broker.SearchUrl == "https://www.spokeo.com/{first}-{last}/{region}/{city}");
+        Assert.Contains(catalog, broker => broker.Id == "411-ca" && broker.Website == "https://www.canada411.ca/");
         Assert.Contains(catalog, broker => broker.Id == "whitepages" && broker.OptOutUrl == "https://www.whitepages.com/suppression-requests");
         Assert.Contains(catalog, broker => broker.Id == "hamza-online-services" && broker.Email == "zohandurani@hotmail.com");
         Assert.True(catalog.Count > 500);
@@ -363,6 +364,43 @@ public class HandMarkTests
         removals.Note(report.Id, "spokeo", false);
         Assert.Empty(database.ListRemovals(person.Id, report.Id));
         Assert.False(database.FindReport(report.Id)!.Findings.Single(finding => finding.BrokerId == "spokeo").RemovalRequested);
+    }
+
+    [Fact]
+    public async Task A_mark_on_a_broker_that_was_not_checked_is_kept()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "offrecord-tests", Guid.NewGuid().ToString("N"));
+        var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
+        database.Migrate();
+        database.AddBroker(new Broker
+        {
+            Id = "spokeo",
+            Name = "Spokeo",
+            Email = "privacy@spokeo.com",
+            OptOutUrl = "https://www.spokeo.com/optout",
+            Region = "us",
+            Category = "people-search",
+        });
+        database.AddBroker(new Broker
+        {
+            Id = "33across",
+            Name = "33Across Inc.",
+            Email = "privacy@33across.com",
+            Region = "us",
+            Category = "marketing",
+        });
+        var people = new PeopleService(database);
+        var person = people.Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, null, null, null, null, null, null, "generic"));
+        var reports = new ReportService(database, new TestClock(new DateOnly(2026, 5, 4)), new ScriptedProbe());
+        var report = reports.FileManual(person.Id, [new FindingInput("spokeo", "not_listed")]);
+        var removals = new RemovalService(database, new RemovalDispatcher(database, new FileSecretProtector(home)), new UnsubscribeLog(database)) { Gap = TimeSpan.Zero };
+
+        var corrected = reports.Correct(report.Id, "33across", "listed");
+        Assert.Equal(FindingResult.Listed, corrected.Findings.Single(finding => finding.BrokerId == "33across").Result);
+
+        var saved = await removals.SendOneAsync(report.Id, "33across", CancellationToken.None);
+        Assert.Equal(RemovalStatus.SavedToOutbox, saved.Status);
+        Assert.True(database.FindReport(report.Id)!.Findings.Single(finding => finding.BrokerId == "33across").RemovalRequested);
     }
 }
 
