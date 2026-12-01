@@ -10,7 +10,7 @@ This repository does not contain a mailbox password, an encryption key, a databa
 
 ## What a report is
 
-A report is a date plus one result for every broker that publishes a name-search page. The service requests that page with the person's first and last name, and the city and state when the page asks for them, and records **listed**, **not listed**, or **not checked**. Email, phone, street address, and date of birth are not sent. Brokers that only publish a removal or unsubscribe address stay on the broker list and are not part of the name check. The saved letter includes that removal page when the catalog has one. If a line is wrong, correct it on the report before recording a letter.
+A report is a date plus one result for every broker that publishes a name-search page. The service opens that page in Chromium, through Playwright, with the person's first and last name, and the city and state when the page asks for them, and records **listed**, **not listed**, or **not checked**. Email, phone, street address, and date of birth are not sent. A page that asks for a captcha, an account, or a payment stays **not checked**. If Chromium is not installed, the same check falls back to a plain download of the page. Brokers that only publish a removal or unsubscribe address stay on the broker list and are not part of the name check. The saved letter includes that removal page when the catalog has one. If a line is wrong, correct it on the report before recording a letter.
 
 When you record a removal request, the database stores the broker, the time, and the full letter: who it was to, the subject, and the body. A later report sits beside that letter, so you can see whether the broker was still listing the person.
 
@@ -47,6 +47,15 @@ dotnet run --project src/OffRecord.Windows
 ```
 
 The shell starts the service on `http://127.0.0.1:4747` and opens it. The pages are the skin. Reports, letters, and the schedule run in the service behind them.
+
+Install the Chromium build Playwright drives, once, from the folder that contains `playwright.ps1` after a build:
+
+```powershell
+dotnet build src/OffRecord.Windows
+pwsh src/OffRecord.Windows/bin/Debug/net8.0/playwright.ps1 install chromium
+```
+
+The same `playwright.ps1` is in the API build folder. Run it with PowerShell on Linux and macOS too. A check still runs without Chromium, using a plain download, and the check screen says which one it used.
 
 On Windows, when `D:\` is available, the database, the mailbox key, the outbox, and `logs/unsubscribe.log` are created at `D:\Code\Code\OffRecord`. Unsubscribe failures and confirmation errors are appended to that log and listed on the Mail page. The app creates that folder on first launch. If `D:\` is missing, it uses `%LOCALAPPDATA%\OffRecord`. On Linux it uses `~/.local/share/OffRecord`. Set `OFFRECORD_HOME` to choose a different folder. The mailbox password is encrypted with a key in that same folder. It is not written into the letter log.
 

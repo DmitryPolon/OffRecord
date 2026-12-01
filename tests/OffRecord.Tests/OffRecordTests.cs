@@ -253,6 +253,71 @@ public class ListingTests
         Assert.Equal("https://www.spokeo.com/Jane-Doe", handler.Requested.Single().ToString());
     }
 
+    [Fact]
+    public async Task A_rendered_page_is_used_before_the_plain_download()
+    {
+        var handler = new RedirectHandler();
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+        var pages = new FakePages(new RenderedPage(200, "Jane Doe, 40 years old. View full profile.", "https://www.spokeo.com/Jane-Doe"));
+        var probe = new BrowserListingProbe(pages, new HttpBrokerListingProbe(client));
+        var person = new Person { Id = Guid.NewGuid(), FirstName = "Jane", LastName = "Doe", Emails = ["jane.doe@example.com"] };
+        var broker = new Broker
+        {
+            Id = "spokeo",
+            Name = "Spokeo",
+            Email = "privacy@spokeo.com",
+            SearchUrl = "https://www.spokeo.com/{first}-{last}",
+            Region = "us",
+            Category = "people-search",
+        };
+
+        var check = await probe.CheckAsync(person, broker, CancellationToken.None);
+
+        Assert.Equal(FindingResult.Listed, check.Result);
+        Assert.Equal("https://www.spokeo.com/Jane-Doe", check.CheckedUrl);
+        Assert.Empty(handler.Requested);
+        Assert.Equal("playwright", probe.Engine.Mode);
+    }
+
+    [Fact]
+    public async Task A_missing_browser_falls_back_to_the_plain_download()
+    {
+        var handler = new TextHandler("<p>We could not find any records for that name.</p>");
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+        var probe = new BrowserListingProbe(new FakePages(null, unavailable: true), new HttpBrokerListingProbe(client));
+        var person = new Person { Id = Guid.NewGuid(), FirstName = "Jane", LastName = "Doe", Emails = ["jane.doe@example.com"] };
+        var broker = new Broker
+        {
+            Id = "spokeo",
+            Name = "Spokeo",
+            Email = "privacy@spokeo.com",
+            SearchUrl = "https://www.spokeo.com/{first}-{last}",
+            Region = "us",
+            Category = "people-search",
+        };
+
+        var check = await probe.CheckAsync(person, broker, CancellationToken.None);
+
+        Assert.Equal(FindingResult.NotListed, check.Result);
+        Assert.Contains("not installed", check.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("http", probe.Engine.Mode);
+    }
+
+    private sealed class TextHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    private sealed class FakePages(RenderedPage? page, bool unavailable = false) : IRenderedPage
+    {
+        public bool Unavailable { get; } = unavailable;
+
+        public Task<RenderedPage?> OpenAsync(Uri url, CancellationToken cancellationToken) => Task.FromResult(page);
+    }
+
     private sealed class RedirectHandler : HttpMessageHandler
     {
         public List<Uri> Requested { get; } = [];

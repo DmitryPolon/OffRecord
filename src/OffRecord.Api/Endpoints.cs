@@ -10,6 +10,7 @@ public static class ApiEndpoints
     {
         var api = app.MapGroup("/api");
         api.MapGet("/health", () => Results.Ok(new { ok = true }));
+        api.MapGet("/checks", (IBrokerListingProbe probe) => Results.Ok(probe.Engine));
 
         api.MapGet("/dashboard", (DashboardService desk, IOffRecordDatabase database, MailService mail) =>
         {

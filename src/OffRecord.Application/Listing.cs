@@ -4,9 +4,13 @@ namespace OffRecord.Application;
 
 public sealed record ListingCheck(FindingResult Result, string Detail, string? CheckedUrl);
 
+public sealed record ListingEngine(string Mode, string Detail);
+
 public interface IBrokerListingProbe
 {
     Task<ListingCheck> CheckAsync(Person person, Broker broker, CancellationToken cancellationToken);
+
+    ListingEngine Engine => new("http", "Name checks download the public search page.");
 }
 
 public static class BrokerLookup

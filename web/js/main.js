@@ -608,14 +608,25 @@ async function viewNewReport(personId) {
   bulk = false;
   arrange();
   const summary = el("p", { class: "meta" }, `Showing ${brokers.length - hiddenCount} brokers. Checking ${searchable.length} name-search sites. ${hiddenCount} marked do not show again stay out of this list until you pick that sort.`);
+  const engineNote = el("p", { class: "meta" }, "Name-search pages open in Chromium.");
+  async function refreshEngine() {
+    try {
+      const engine = await api("/api/checks");
+      engineNote.textContent = engine.detail;
+    } catch {
+      engineNote.textContent = "Name-search pages open in Chromium when it is installed.";
+    }
+  }
   main.replaceChildren(
     el("p", { class: "meta" }, el("a", { href: `#/people/${personId}` }, "Back to the file")),
     el("h1", {}, `Check ${person.fullName}`),
     el("p", { class: "lede" }, "Every broker is in this list. Listed means that site's public name page showed a record for this name. Do not show again is a separate list."),
+    engineNote,
     summary,
     el("div", { class: "searchbar" }, show),
     list,
   );
+  refreshEngine();
 
   async function removeOne(brokerId, name) {
     if (!savedReportId) {
@@ -695,6 +706,7 @@ async function viewNewReport(personId) {
     }
     if (savedReportId && pending.size) await flushPending();
     for (const [brokerId, finding] of latest) paint(brokerId, finding);
+    await refreshEngine();
     const counted = [...seen.values()];
     summary.textContent = `Showing ${brokers.length - hiddenCount} brokers. ${counted.filter((result) => result === "listed").length} listed this name. ${counted.filter((result) => result === "not_listed").length} reported no record. ${counted.filter((result) => result === "not_checked").length} opened a page but gave no answer. Do not show again stays out until you pick that sort.`;
     if (saved?.reportId) {

@@ -31,7 +31,9 @@ public static class OffRecordHost
         builder.Services.AddSingleton<IOffRecordDatabase>(database);
         builder.Services.AddSingleton<ISecretProtector>(_ => new FileSecretProtector(home));
         builder.Services.AddSingleton<IClock, SystemClock>();
-        builder.Services.AddSingleton<IBrokerListingProbe>(_ =>
+        builder.Services.AddSingleton<PlaywrightSession>();
+        builder.Services.AddSingleton<IRenderedPage>(serviceProvider => serviceProvider.GetRequiredService<PlaywrightSession>());
+        builder.Services.AddSingleton(serviceProvider =>
         {
             var handler = new SocketsHttpHandler
             {
@@ -44,6 +46,9 @@ public static class OffRecordHost
             client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml");
             return new HttpBrokerListingProbe(client);
         });
+        builder.Services.AddSingleton<IBrokerListingProbe>(serviceProvider => new BrowserListingProbe(
+            serviceProvider.GetRequiredService<IRenderedPage>(),
+            serviceProvider.GetRequiredService<HttpBrokerListingProbe>()));
         builder.Services.AddSingleton<IRemovalDispatcher, RemovalDispatcher>();
         builder.Services.AddSingleton<IUnsubscribeLog, UnsubscribeLog>();
         builder.Services.AddSingleton<PeopleService>();
@@ -69,6 +74,10 @@ public static class OffRecordHost
         });
 
         var app = builder.Build();
+        app.Lifetime.ApplicationStopping.Register(() =>
+        {
+            app.Services.GetRequiredService<PlaywrightSession>().DisposeAsync().AsTask().GetAwaiter().GetResult();
+        });
         app.Use(async (context, next) =>
         {
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
