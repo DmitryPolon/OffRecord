@@ -47,6 +47,98 @@ function answerPill(result, checkedUrl) {
   return statusPill(result);
 }
 
+const categoryNames = {
+  "people-search": "People search",
+  "background-check": "Background checks",
+  "public-records": "Public records",
+  credit: "Financial",
+  marketing: "Marketing",
+  other: "Other",
+};
+
+const categoryOrder = ["people-search", "background-check", "public-records", "credit", "marketing", "other"];
+
+function categoryLabel(value) {
+  if (!value) return "Other";
+  if (categoryNames[value]) return categoryNames[value];
+  return value.replace(/[-_]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function categoriesIn(brokers) {
+  const found = new Set(brokers.map((broker) => broker?.category || "other"));
+  const ordered = categoryOrder.filter((category) => found.has(category));
+  for (const category of [...found].sort()) {
+    if (!ordered.includes(category)) ordered.push(category);
+  }
+  return ordered;
+}
+
+function boxState(finding, hidden, category) {
+  const listed = finding?.result === "listed";
+  const notListed = finding?.result === "not_listed";
+  const removal = !!finding?.removalRequested;
+  return {
+    listed,
+    notListed,
+    removal,
+    hidden: !!hidden,
+    category: category || "other",
+    none: !hidden && !listed && !notListed && !removal,
+  };
+}
+
+function shownFor(mode, state) {
+  if (mode.startsWith("category:")) return state.category === mode.slice("category:".length) && !state.hidden;
+  if (mode === "listed") return state.listed;
+  if (mode === "not_listed") return state.notListed;
+  if (mode === "removal") return state.removal;
+  if (mode === "hidden") return state.hidden;
+  if (mode === "none") return state.none;
+  return !state.hidden;
+}
+
+function showSelect(categories) {
+  return el("select", { "aria-label": "Sort" },
+    el("optgroup", { label: "Checkboxes" },
+      el("option", { value: "all" }, "All"),
+      el("option", { value: "listed" }, "Listed"),
+      el("option", { value: "not_listed" }, "Not listed"),
+      el("option", { value: "removal" }, "Requested removal"),
+      el("option", { value: "hidden" }, "Do not show again"),
+      el("option", { value: "none" }, "None checked")),
+    el("optgroup", { label: "Category" },
+      ...categories.map((category) => el("option", { value: `category:${category}` }, categoryLabel(category)))));
+}
+
+function fillSortCounts(select, counts) {
+  for (const option of select.options) {
+    if (option.value === "all") option.textContent = `All (${counts.all})`;
+    else if (option.value === "listed") option.textContent = `Listed (${counts.listed})`;
+    else if (option.value === "not_listed") option.textContent = `Not listed (${counts.not_listed})`;
+    else if (option.value === "removal") option.textContent = `Requested removal (${counts.removal})`;
+    else if (option.value === "hidden") option.textContent = `Do not show again (${counts.hidden})`;
+    else if (option.value === "none") option.textContent = `None checked (${counts.none})`;
+    else if (option.value.startsWith("category:")) {
+      const category = option.value.slice("category:".length);
+      option.textContent = `${categoryLabel(category)} (${counts.categories[category] || 0})`;
+    }
+  }
+}
+
+function sortRank(mode, state) {
+  if (mode === "listed" && state.listed) return 0;
+  if (mode === "not_listed" && state.notListed) return 0;
+  if (mode === "removal" && state.removal) return 0;
+  if (mode === "hidden" && state.hidden) return 0;
+  if (mode === "none" && state.none) return 0;
+  if (mode.startsWith("category:") && state.category === mode.slice("category:".length)) return 0;
+  if (state.listed) return 1;
+  if (state.removal) return 2;
+  if (state.notListed) return 3;
+  if (state.none) return 4;
+  return 5;
+}
+
 function manualMarks(brokerId, finding, actions) {
   const listed = el("input", { type: "checkbox" });
   const notListed = el("input", { type: "checkbox" });
@@ -75,11 +167,15 @@ function manualMarks(brokerId, finding, actions) {
       main.prepend(banner(error.message, "error"));
     });
   });
+  hide.checked = !!finding.hidden;
   hide.addEventListener("change", () => {
     api(`/api/brokers/${encodeURIComponent(brokerId)}/visibility`, {
       method: "PUT",
-      body: JSON.stringify({ hidden: true }),
-    }).then(actions.onHidden).catch((error) => main.prepend(banner(error.message, "error")));
+      body: JSON.stringify({ hidden: hide.checked }),
+    }).then(() => actions.onHidden(hide.checked)).catch((error) => {
+      hide.checked = !hide.checked;
+      main.prepend(banner(error.message, "error"));
+    });
   });
   return el("div", { class: "marks" },
     el("label", { class: "check" }, listed, "Manual: listed"),
@@ -286,7 +382,7 @@ async function viewPerson(id) {
                 ? "requested removal"
                 : "failed";
           return el("tr", {},
-            el("td", {}, el("strong", {}, row.broker.name), el("div", { class: "tiny" }, row.broker.category)),
+            el("td", {}, el("strong", {}, row.broker.name), el("div", { class: "tiny" }, categoryLabel(row.broker.category))),
             el("td", {}, row.results.map((result) => el("div", {}, `${day(result.searchedAt)} `, statusPill(result.result)))),
             el("td", {}, el("label", { class: "check" }, box, "Requested removal")),
             el("td", {}, row.lastRemoval
@@ -375,7 +471,7 @@ async function viewNewReport(personId) {
   ]);
   const searchable = brokers.filter((broker) => broker.searchUrl);
   const hiddenSearch = searchable.filter((broker) => broker.hidden).length;
-  const targets = searchable.filter((broker) => !broker.hidden);
+  const targets = searchable;
   const rows = new Map();
   const list = el("div", { class: "panel" });
   let savedReportId = null;
@@ -410,7 +506,11 @@ async function viewNewReport(personId) {
         });
         paint(brokerId, updated);
       },
-      onHidden: () => rows.get(brokerId)?.remove(),
+      onHidden: (hidden) => {
+        if (hidden) hiddenNow.add(brokerId);
+        else hiddenNow.delete(brokerId);
+        arrange();
+      },
     };
   }
 
@@ -432,28 +532,65 @@ async function viewNewReport(personId) {
       el("div", {},
         el("strong", {}, broker?.name || merged.name || brokerId),
         " ",
+        el("span", { class: "pill idle" }, categoryLabel(broker?.category)),
+        " ",
         merged.checkedUrl || merged.result !== "not_checked" ? answerPill(merged.result, merged.checkedUrl) : el("span", { class: "pill idle" }, "Checking"),
         detail ? el("div", { class: "tiny" }, detail) : null,
         merged.checkedUrl ? el("div", {}, el("a", { href: merged.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null),
-      manualMarks(brokerId, merged, actionsFor(brokerId, merged)),
+      manualMarks(brokerId, { ...merged, hidden: hiddenNow.has(brokerId) }, actionsFor(brokerId, merged)),
     );
-    if (merged.result === "listed") {
-      list.prepend(row);
-    }
+    arrange();
   }
+
+  const hiddenNow = new Set(searchable.filter((broker) => broker.hidden).map((broker) => broker.id));
+  const show = showSelect(categoriesIn(targets));
+  const brokerById = new Map(targets.map((broker) => [broker.id, broker]));
+
+  function arrange() {
+    const mode = show.value;
+    const counts = { all: 0, listed: 0, not_listed: 0, removal: 0, hidden: 0, none: 0, categories: {} };
+    const items = [...rows.entries()].map(([id, row]) => {
+      const broker = brokerById.get(id);
+      const state = boxState(latest.get(id), hiddenNow.has(id), broker?.category);
+      if (!state.hidden) counts.all += 1;
+      if (state.listed) counts.listed += 1;
+      if (state.notListed) counts.not_listed += 1;
+      if (state.removal) counts.removal += 1;
+      if (state.hidden) counts.hidden += 1;
+      if (state.none) counts.none += 1;
+      if (!state.hidden) counts.categories[state.category] = (counts.categories[state.category] || 0) + 1;
+      return { id, row, state, name: broker?.name || id };
+    });
+    items.sort((a, b) => sortRank(mode, a.state) - sortRank(mode, b.state) || a.name.localeCompare(b.name));
+    for (const item of items) {
+      item.row.hidden = !shownFor(mode, item.state);
+      list.append(item.row);
+    }
+    fillSortCounts(show, counts);
+  }
+
+  show.addEventListener("change", arrange);
 
   for (const broker of targets) {
     const row = el("div", { class: "broker-row" });
     rows.set(broker.id, row);
     list.append(row);
-    paint(broker.id, { brokerId: broker.id, name: broker.name, result: "not_checked", detail: "Checking…", checkedUrl: null, removalRequested: false });
+    paint(broker.id, {
+      brokerId: broker.id,
+      name: broker.name,
+      result: "not_checked",
+      detail: broker.hidden ? "Hidden from checks." : "Checking…",
+      checkedUrl: null,
+      removalRequested: false,
+    });
   }
-  const summary = el("p", { class: "meta" }, `Checking ${targets.length} name-search sites out of ${brokers.length} brokers. ${brokers.length - searchable.length} have only a removal or unsubscribe address and are not opened.${hiddenSearch ? ` ${hiddenSearch} name-search sites are hidden.` : ""} Results appear as each site answers.`);
+  const summary = el("p", { class: "meta" }, `Checking ${searchable.length - hiddenSearch} name-search sites out of ${brokers.length} brokers. ${brokers.length - searchable.length} have only a removal or unsubscribe address and are not opened.${hiddenSearch ? ` ${hiddenSearch} name-search sites are hidden.` : ""} Results appear as each site answers.`);
   main.replaceChildren(
     el("p", { class: "meta" }, el("a", { href: `#/people/${personId}` }, "Back to the file")),
     el("h1", {}, `Check ${person.fullName}`),
-    el("p", { class: "lede" }, "Each row is one broker. Listed means that site's public name page showed a record for this name."),
+    el("p", { class: "lede" }, "Each row is one broker. Listed means that site's public name page showed a record for this name. Sort by a checkbox, or by a category such as background checks or financial."),
     summary,
+    el("div", { class: "searchbar" }, show),
     list,
   );
 
@@ -526,18 +663,17 @@ async function viewNewReport(personId) {
   }
 }
 
+let reportShow = "all";
+
 async function viewReport(id) {
   const report = await api(`/api/reports/${id}`);
   const brokers = await api("/api/brokers");
   const byId = new Map(brokers.map((broker) => [broker.id, broker]));
   const removals = await api(`/api/reports/${id}/removals`);
-  const visible = report.findings.filter((finding) => !byId.get(finding.brokerId)?.hidden);
-  const hiddenCount = report.findings.length - visible.length;
-  const listed = visible.filter((finding) => finding.result === "listed");
-  const notListed = visible.filter((finding) => finding.result === "not_listed");
-  const unanswered = visible.filter((finding) => finding.result === "not_checked" && finding.checkedUrl);
-  const skipped = visible.filter((finding) => finding.result === "not_checked" && !finding.checkedUrl);
   const previewBox = el("div");
+  const list = el("div", { class: "panel" });
+  const show = showSelect(categoriesIn(report.findings.map((finding) => byId.get(finding.brokerId)).filter(Boolean)));
+  show.value = reportShow;
 
   function findingRow(finding) {
     const broker = byId.get(finding.brokerId);
@@ -545,11 +681,13 @@ async function viewReport(id) {
       el("div", {},
         el("strong", {}, broker?.name || finding.brokerId),
         " ",
+        el("span", { class: "pill idle" }, categoryLabel(broker?.category)),
+        " ",
         answerPill(finding.result, finding.checkedUrl),
         el("div", { class: "tiny" }, finding.detail || broker?.email || "No removal email. Use the opt-out page."),
         finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null,
         broker?.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null),
-      manualMarks(finding.brokerId, { ...finding, removalRequested: removals.some((removal) => removal.brokerId === finding.brokerId) }, {
+      manualMarks(finding.brokerId, finding, {
         onResult: async (next) => {
           await api(`/api/reports/${id}/findings/${encodeURIComponent(finding.brokerId)}`, {
             method: "PUT",
@@ -567,6 +705,41 @@ async function viewReport(id) {
         onHidden: () => viewReport(id),
       }));
   }
+
+  const entries = report.findings.map((finding) => ({
+    finding: {
+      ...finding,
+      removalRequested: removals.some((removal) => removal.brokerId === finding.brokerId),
+      hidden: !!byId.get(finding.brokerId)?.hidden,
+    },
+    name: byId.get(finding.brokerId)?.name || finding.brokerId,
+  }));
+  const rows = new Map(entries.map((entry) => [entry.finding.brokerId, { ...entry, row: findingRow(entry.finding) }]));
+
+  function arrangeReport() {
+    reportShow = show.value;
+    const counts = { all: 0, listed: 0, not_listed: 0, removal: 0, hidden: 0, none: 0, categories: {} };
+    const items = [...rows.values()].map((item) => {
+      const state = boxState(item.finding, item.finding.hidden, byId.get(item.finding.brokerId)?.category);
+      if (!state.hidden) counts.all += 1;
+      if (state.listed) counts.listed += 1;
+      if (state.notListed) counts.not_listed += 1;
+      if (state.removal) counts.removal += 1;
+      if (state.hidden) counts.hidden += 1;
+      if (state.none) counts.none += 1;
+      if (!state.hidden) counts.categories[state.category] = (counts.categories[state.category] || 0) + 1;
+      return { ...item, state };
+    });
+    items.sort((a, b) => sortRank(reportShow, a.state) - sortRank(reportShow, b.state) || a.name.localeCompare(b.name));
+    for (const item of items) {
+      item.row.hidden = !shownFor(reportShow, item.state);
+      list.append(item.row);
+    }
+    fillSortCounts(show, counts);
+  }
+
+  show.addEventListener("change", arrangeReport);
+  arrangeReport();
 
   async function preview() {
     previewBox.replaceChildren(el("p", { class: "meta" }, "Preparing the letters…"));
@@ -593,17 +766,9 @@ async function viewReport(id) {
       el("button", { class: "btn secondary", type: "button", onclick: () => preview().catch((error) => previewBox.replaceChildren(banner(error.message, "error"))) }, "Read the letters"),
       el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests")),
     previewBox,
-    el("h2", {}, "Listed"),
-    el("div", { class: "panel" }, listed.length ? listed.map(findingRow) : el("p", {}, "No people-search page showed a record. A removal request would not name a broker.")),
-    el("h2", {}, "Not listed"),
-    el("div", { class: "panel" }, notListed.length ? notListed.map(findingRow) : el("p", {}, "No site reported a clear miss.")),
-    el("h2", {}, "No answer"),
-    el("p", { class: "meta" }, "These pages opened, but a popup, a payment wall, or an agreement stopped a yes or no. Mark the result after you look, or hide a site that asks for money or registration."),
-    el("div", { class: "panel" }, unanswered.length ? unanswered.map(findingRow) : el("p", {}, "Every opened page returned a yes or a no.")),
-    hiddenCount ? el("p", { class: "meta" }, `${hiddenCount} sites are hidden from checks. Restore one from Brokers.`) : null,
-    el("p", { class: "meta" }, skipped.length
-      ? `${skipped.length} rows on this report had no name-search page.`
-      : "Brokers with only a removal or unsubscribe address are on the Brokers page. They are not part of this name check."),
+    el("div", { class: "searchbar" }, show),
+    el("p", { class: "meta" }, "Sort by a checkbox, including rows where none are checked, or by a category such as background checks or financial."),
+    list,
     el("h2", {}, "Letters already logged"),
     removals.length
       ? el("ul", {}, removals.map((removal) => el("li", {}, el("a", { href: `#/removals/${removal.id}` }, `${removal.brokerName} · ${removal.status}`))))
@@ -628,16 +793,20 @@ async function viewBrokers() {
   const brokers = await api("/api/brokers");
   const list = el("div");
   const query = el("input", { type: "search", placeholder: "Search the catalog" });
-  const kind = el("select", {},
-    el("option", { value: "all" }, "All brokers"),
-    el("option", { value: "search" }, "Name search only"),
-    el("option", { value: "removal" }, "Removal address only"));
+  const kind = el("select", { "aria-label": "Sort" },
+    el("optgroup", { label: "What they publish" },
+      el("option", { value: "all" }, "All brokers"),
+      el("option", { value: "search" }, "Name search only"),
+      el("option", { value: "removal" }, "Removal address only")),
+    el("optgroup", { label: "Category" },
+      ...categoriesIn(brokers).map((category) => el("option", { value: `category:${category}` }, categoryLabel(category)))));
   const nameSearch = brokers.filter((broker) => broker.searchUrl).length;
   function paint() {
     const needle = query.value.trim().toLowerCase();
     const matched = brokers.filter((broker) => {
       if (kind.value === "search" && !broker.searchUrl) return false;
       if (kind.value === "removal" && broker.searchUrl) return false;
+      if (kind.value.startsWith("category:") && (broker.category || "other") !== kind.value.slice("category:".length)) return false;
       return `${broker.name} ${broker.email} ${broker.category} ${broker.optOutUrl || ""}`.toLowerCase().includes(needle);
     });
     list.replaceChildren(el("p", { class: "meta" }, `${brokers.length} in the catalog. ${nameSearch} are opened by a name check. Showing ${matched.length}.`), ...matched.map((broker) => el("div", { class: "broker-row" },
@@ -646,7 +815,7 @@ async function viewBrokers() {
         broker.custom ? el("span", { class: "pill idle" }, "Added by you") : null,
         broker.searchUrl ? el("span", { class: "pill" }, "Name search") : el("span", { class: "pill idle" }, "Unsubscribe"),
         broker.hidden ? el("span", { class: "pill warn" }, "Hidden from checks") : null,
-        el("div", { class: "tiny" }, `${broker.category} · ${broker.email || "No removal email"}`),
+        el("div", { class: "tiny" }, `${categoryLabel(broker.category)} · ${broker.email || "No removal email"}`),
         broker.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null,
         broker.searchUrl ? el("label", { class: "check" }, (() => {
           const box = el("input", { type: "checkbox" });
