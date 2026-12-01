@@ -75,14 +75,14 @@ public static class BrokerLookup
 
 public static class ListingPage
 {
-    public static (FindingResult Result, string Detail) Read(int statusCode, string body)
+    public static (FindingResult Result, string Detail) Read(int statusCode, string body, string lastName)
     {
         if (statusCode is < 200 or >= 400)
         {
             return (FindingResult.NotChecked, $"The site refused the lookup ({statusCode}).");
         }
 
-        var text = body.ToLowerInvariant();
+        var text = VisibleText(body);
         if (text.Contains("captcha", StringComparison.Ordinal)
             || text.Contains("just a moment", StringComparison.Ordinal)
             || text.Contains("attention required", StringComparison.Ordinal)
@@ -93,6 +93,8 @@ public static class ListingPage
             return (FindingResult.NotChecked, "The site asked for a browser check, so this result is not reliable.");
         }
 
+        var name = lastName.Trim().ToLowerInvariant();
+        var mentionsName = name.Length > 1 && text.Contains(name, StringComparison.Ordinal);
         var noResult = text.Contains("no results", StringComparison.Ordinal)
             || text.Contains("no records", StringComparison.Ordinal)
             || text.Contains("could not find any", StringComparison.Ordinal)
@@ -102,12 +104,17 @@ public static class ListingPage
             || text.Contains("did not match any", StringComparison.Ordinal)
             || text.Contains("no matches", StringComparison.Ordinal);
         var listed = text.Contains("view full profile", StringComparison.Ordinal)
+            || text.Contains("view full address", StringComparison.Ordinal)
             || text.Contains("possible relatives", StringComparison.Ordinal)
             || text.Contains("associated names", StringComparison.Ordinal)
             || text.Contains("years old", StringComparison.Ordinal)
+            || text.Contains("lives in", StringComparison.Ordinal)
+            || text.Contains("we've found", StringComparison.Ordinal)
+            || text.Contains("we found", StringComparison.Ordinal)
+            || text.Contains("records found", StringComparison.Ordinal)
             || text.Contains("current address", StringComparison.Ordinal);
 
-        if (listed && !noResult)
+        if (listed && mentionsName && !noResult)
         {
             return (FindingResult.Listed, "The search page showed a person record.");
         }
@@ -119,4 +126,16 @@ public static class ListingPage
 
         return (FindingResult.NotChecked, "The page did not say whether this person is listed.");
     }
+
+    private static string VisibleText(string body)
+    {
+        var withoutScript = ScriptPattern.Replace(body, " ");
+        var withoutStyle = StylePattern.Replace(withoutScript, " ");
+        var text = TagPattern.Replace(withoutStyle, " ");
+        return text.ToLowerInvariant();
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ScriptPattern = new("<script[\\s\\S]*?</script>", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex StylePattern = new("<style[\\s\\S]*?</style>", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex TagPattern = new("<[^>]+>", System.Text.RegularExpressions.RegexOptions.Compiled);
 }

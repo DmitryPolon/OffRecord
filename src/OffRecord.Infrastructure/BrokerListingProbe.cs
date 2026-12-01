@@ -17,9 +17,9 @@ public sealed class HttpBrokerListingProbe(HttpClient http) : IBrokerListingProb
 
         try
         {
-            var (status, body) = await ReadPageAsync(start, cancellationToken);
-            var read = ListingPage.Read(status, body);
-            return new ListingCheck(read.Result, read.Detail, start.ToString());
+            var (status, body, finalUrl) = await ReadPageAsync(start, cancellationToken);
+            var read = ListingPage.Read(status, body, person.LastName);
+            return new ListingCheck(read.Result, read.Detail, finalUrl.ToString());
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -31,10 +31,10 @@ public sealed class HttpBrokerListingProbe(HttpClient http) : IBrokerListingProb
         }
     }
 
-    private async Task<(int Status, string Body)> ReadPageAsync(Uri start, CancellationToken cancellationToken)
+    private async Task<(int Status, string Body, Uri FinalUrl)> ReadPageAsync(Uri start, CancellationToken cancellationToken)
     {
         var current = start;
-        for (var hop = 0; hop < 3; hop++)
+        for (var hop = 0; hop < 4; hop++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, current);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -42,9 +42,9 @@ public sealed class HttpBrokerListingProbe(HttpClient http) : IBrokerListingProb
                 && response.Headers.Location is Uri location)
             {
                 var next = location.IsAbsoluteUri ? location : new Uri(current, location);
-                if (!IsPublicHttps(next) || !next.Host.Equals(start.Host, StringComparison.OrdinalIgnoreCase))
+                if (!IsPublicHttps(next))
                 {
-                    return (StatusCodes.RedirectRefused, "");
+                    return (StatusCodes.RedirectRefused, "", current);
                 }
 
                 current = next;
@@ -52,10 +52,10 @@ public sealed class HttpBrokerListingProbe(HttpClient http) : IBrokerListingProb
             }
 
             var body = await ReadBodyAsync(response, cancellationToken);
-            return ((int)response.StatusCode, body);
+            return ((int)response.StatusCode, body, current);
         }
 
-        return (StatusCodes.RedirectRefused, "");
+        return (StatusCodes.RedirectRefused, "", current);
     }
 
     private static async Task<string> ReadBodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)

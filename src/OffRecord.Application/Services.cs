@@ -187,9 +187,17 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
     }
 
     public Task<SearchReport> CheckAsync(Guid personId, CancellationToken cancellationToken) =>
-        CheckAsync(personId, ReportTrigger.Manual, null, cancellationToken);
+        CheckAsync(personId, ReportTrigger.Manual, null, null, cancellationToken);
 
-    public async Task<SearchReport> CheckAsync(Guid personId, ReportTrigger trigger, DateOnly? slot, CancellationToken cancellationToken)
+    public Task<SearchReport> CheckAsync(Guid personId, ReportTrigger trigger, DateOnly? slot, CancellationToken cancellationToken) =>
+        CheckAsync(personId, trigger, slot, null, cancellationToken);
+
+    public async Task<SearchReport> CheckAsync(
+        Guid personId,
+        ReportTrigger trigger,
+        DateOnly? slot,
+        Func<Broker, SearchFinding, Task>? onChecked,
+        CancellationToken cancellationToken)
     {
         var person = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
         var brokers = database.ListBrokers();
@@ -200,13 +208,18 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
             async (item, token) =>
             {
                 var check = await probe.CheckAsync(person, item.broker, token);
-                findings[item.index] = new SearchFinding
+                var finding = new SearchFinding
                 {
                     BrokerId = item.broker.Id,
                     Result = check.Result,
                     Detail = check.Detail,
                     CheckedUrl = check.CheckedUrl,
                 };
+                findings[item.index] = finding;
+                if (onChecked is not null && item.broker.Category is "people-search" or "background-check")
+                {
+                    await onChecked(item.broker, finding);
+                }
             });
 
         var report = new SearchReport

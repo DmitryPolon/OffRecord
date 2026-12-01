@@ -299,27 +299,89 @@ function privacyBlock(person, privacy) {
 }
 
 async function viewNewReport(personId) {
-  const person = await api(`/api/people/${personId}`);
-  const note = el("p", { class: "meta" }, "Only the first and last name are placed in each site's search address. Email, phone, and street address stay on this computer.");
-  const button = el("button", { class: "btn", type: "button" }, "Check the people-search sites");
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    note.textContent = "Checking each people-search site. This can take a minute.";
-    try {
-      const report = await api(`/api/people/${personId}/reports/check`, { method: "POST" });
-      location.hash = `#/reports/${report.id}`;
-    } catch (error) {
-      button.disabled = false;
-      note.replaceWith(banner(error.message, "error"));
-    }
-  });
+  const [person, brokers] = await Promise.all([
+    api(`/api/people/${personId}`),
+    api("/api/brokers"),
+  ]);
+  const targets = brokers.filter((broker) => broker.category === "people-search" || broker.category === "background-check");
+  const rows = new Map();
+  const list = el("div", { class: "panel" });
+  for (const broker of targets) {
+    const row = el("div", { class: "broker-row" },
+      el("div", {}, el("strong", {}, broker.name), el("div", { class: "tiny" }, `${broker.category} · Checking…`)));
+    rows.set(broker.id, row);
+    list.append(row);
+  }
+  const summary = el("p", { class: "meta" }, `Checking ${targets.length} people-search and background-check sites. Results appear as each site answers.`);
   main.replaceChildren(
     el("p", { class: "meta" }, el("a", { href: `#/people/${personId}` }, "Back to the file")),
     el("h1", {}, `Check ${person.fullName}`),
-    el("p", { class: "lede" }, "The service opens each people-search broker's public name page and records whether that page shows this person. Marketing companies in the catalog have an opt-out address and no listing page, so they stay not checked."),
-    el("div", { class: "row" }, button),
-    note,
+    el("p", { class: "lede" }, "Each row is one broker. Listed means that site's public name page showed a record for this name."),
+    summary,
+    list,
   );
+
+  function paint(brokerId, finding) {
+    const broker = targets.find((item) => item.id === brokerId);
+    const row = rows.get(brokerId);
+    if (!row) return;
+    row.replaceChildren(
+      el("div", {},
+        el("strong", {}, broker?.name || finding.name || brokerId),
+        " ",
+        statusPill(finding.result),
+        el("div", { class: "tiny" }, finding.detail || ""),
+        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Page that was checked")) : null),
+    );
+    if (finding.result === "listed") {
+      list.prepend(row);
+    }
+  }
+
+  try {
+    const response = await fetch(`/api/people/${personId}/reports/check`, {
+      method: "POST",
+      headers: { "X-OffRecord": "1" },
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(data?.error || "The check did not finish.");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let saved = null;
+    const seen = new Map();
+    const take = (text) => {
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        const item = JSON.parse(line);
+        if (item.reportId) saved = item;
+        else {
+          seen.set(item.brokerId, item.result);
+          paint(item.brokerId, item);
+        }
+      }
+    };
+    while (true) {
+      const chunk = await reader.read();
+      buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
+      const lines = buffer.split("\n");
+      buffer = chunk.done ? "" : (lines.pop() || "");
+      take(lines.join("\n"));
+      if (chunk.done) {
+        take(buffer);
+        break;
+      }
+    }
+    const counted = [...seen.values()];
+    summary.textContent = `${counted.filter((result) => result === "listed").length} listed this name. ${counted.filter((result) => result === "not_listed").length} reported no record. ${counted.filter((result) => result === "not_checked").length} did not answer.`;
+    if (saved?.reportId) {
+      main.append(el("p", {}, el("a", { class: "btn", href: `#/reports/${saved.reportId}` }, "Open the saved report")));
+    }
+  } catch (error) {
+    summary.replaceWith(banner(error.message, "error"));
+  }
 }
 
 async function viewReport(id) {

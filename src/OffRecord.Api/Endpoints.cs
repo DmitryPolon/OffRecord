@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OffRecord.Application;
 using OffRecord.Domain;
 
@@ -58,8 +59,40 @@ public static class ApiEndpoints
             Results.Ok(reports.List(id).Select(ReportJson)));
         api.MapPost("/people/{id:guid}/reports", (Guid id, ReportBody body, ReportService reports) =>
             Results.Ok(ReportJson(reports.FileManual(id, (body.Findings ?? []).Select(finding => new FindingInput(finding.BrokerId ?? "", finding.Result ?? "")).ToList()))));
-        api.MapPost("/people/{id:guid}/reports/check", async (Guid id, ReportService reports, CancellationToken cancellationToken) =>
-            Results.Ok(ReportJson(await reports.CheckAsync(id, cancellationToken))));
+        api.MapPost("/people/{id:guid}/reports/check", async (Guid id, HttpContext context, ReportService reports, CancellationToken cancellationToken) =>
+        {
+            context.Response.ContentType = "application/x-ndjson; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache";
+            var write = new SemaphoreSlim(1, 1);
+            var report = await reports.CheckAsync(id, ReportTrigger.Manual, null, async (broker, finding) =>
+            {
+                var line = JsonSerializer.Serialize(new
+                {
+                    brokerId = finding.BrokerId,
+                    name = broker.Name,
+                    result = Parsing.FindingName(finding.Result),
+                    detail = finding.Detail,
+                    checkedUrl = finding.CheckedUrl,
+                }) + "\n";
+                await write.WaitAsync(cancellationToken);
+                try
+                {
+                    await context.Response.WriteAsync(line, cancellationToken);
+                    await context.Response.Body.FlushAsync(cancellationToken);
+                }
+                finally
+                {
+                    write.Release();
+                }
+            }, cancellationToken);
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new
+            {
+                reportId = report.Id,
+                listed = report.Findings.Count(finding => finding.Result == FindingResult.Listed),
+                notListed = report.Findings.Count(finding => finding.Result == FindingResult.NotListed),
+                notChecked = report.Findings.Count(finding => finding.Result == FindingResult.NotChecked),
+            }) + "\n", cancellationToken);
+        });
         api.MapPut("/reports/{id:guid}/findings/{brokerId}", (Guid id, string brokerId, FindingBody body, ReportService reports) =>
             Results.Ok(ReportJson(reports.Correct(id, brokerId, body.Result ?? ""))));
         api.MapGet("/reports/{id:guid}", (Guid id, ReportService reports) => Results.Ok(ReportJson(reports.Get(id))));

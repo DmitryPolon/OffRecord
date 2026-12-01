@@ -197,10 +197,12 @@ public class ListingTests
     [Fact]
     public void A_search_page_is_read_as_listed_or_not()
     {
-        Assert.Equal(FindingResult.NotListed, ListingPage.Read(200, "<p>We could not find any records for that name.</p>").Result);
-        Assert.Equal(FindingResult.Listed, ListingPage.Read(200, "<p>Jane Doe, 40 years old. View full profile.</p>").Result);
-        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>Just a moment while we confirm you are human.</p>").Result);
-        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(403, "denied").Result);
+        Assert.Equal(FindingResult.NotListed, ListingPage.Read(200, "<p>We could not find any records for that name.</p>", "Doe").Result);
+        Assert.Equal(FindingResult.Listed, ListingPage.Read(200, "<p>Jane Doe, 40 years old. View full profile.</p>", "Doe").Result);
+        Assert.Equal(FindingResult.Listed, ListingPage.Read(200, "We've found 8 records for Dmitry Polonsky. Lives in: Keller, TX. VIEW FULL ADDRESS", "Polonsky").Result);
+        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>View full profile</p>", "Polonsky").Result);
+        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>Just a moment while we confirm you are human.</p>", "Doe").Result);
+        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(403, "denied", "Doe").Result);
     }
 
     [Fact]
