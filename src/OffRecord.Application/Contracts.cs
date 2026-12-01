@@ -57,6 +57,17 @@ public sealed class MailSettings
     public DeliveryMode Delivery { get; init; } = DeliveryMode.Outbox;
 
     public bool PasswordSet => !string.IsNullOrEmpty(ProtectedPassword);
+
+    public bool PlacesInGmail =>
+        Delivery == DeliveryMode.GmailDrafts
+        || (PasswordSet && !(Delivery == DeliveryMode.Smtp && Armed) && IsGmailAddress(string.IsNullOrWhiteSpace(Username) ? From : Username));
+
+    public static bool IsGmailAddress(string? value)
+    {
+        var address = value?.Trim() ?? "";
+        return address.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
+            || address.EndsWith("@googlemail.com", StringComparison.OrdinalIgnoreCase);
+    }
 }
 
 public interface IOffRecordDatabase

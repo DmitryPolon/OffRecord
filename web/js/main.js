@@ -1014,8 +1014,8 @@ async function viewMail() {
   const form = el("form", { class: "stack" },
     el("div", { class: "fields" },
       field("Delivery", el("select", { name: "delivery" },
-        option("outbox", "Drafts on this computer", mail.delivery),
-        option("gmail", "Gmail drafts", mail.delivery),
+        option("gmail", "Drafts in Gmail", mail.delivery),
+        option("outbox", "Folder on this computer", mail.delivery),
         option("smtp", "SMTP", mail.delivery))),
       field("SMTP host", input("host", mail.host || "smtp.gmail.com")),
       field("Port", input("port", String(mail.port || 587), "number")),
@@ -1026,7 +1026,9 @@ async function viewMail() {
     el("label", { class: "check" }, el("input", { type: "checkbox", name: "armed", checked: mail.armed ? "checked" : null }), "Arm sending. Scheduled re-runs will email brokers still marked listed."),
     el("p", { class: "meta" }, "Gmail drafts use imap.gmail.com on port 993. The host and port above are for SMTP. Gmail accepts an app password from https://myaccount.google.com/apppasswords, not the account password."),
     el("p", { class: "meta" }, "Port 465 uses implicit TLS. Other ports use STARTTLS. A connection without TLS is refused. The password is encrypted in the local data folder and is not shown again."),
-    el("p", { class: "meta" }, `Drafts are saved in the drafts folder under ${mail.dataDirectory}. Open one and send it from your mail program.`),
+    el("p", { class: "meta" }, mail.delivery === "gmail"
+      ? "Remove places each letter in Gmail Drafts for this username. The drafts folder on this computer is not used."
+      : `Letters are saved in the drafts folder under ${mail.dataDirectory}.`),
     el("button", { class: "btn", type: "submit" }, "Save mail"),
     mail.delivery === "gmail" ? el("button", { class: "btn secondary", type: "button", id: "draft-test" }, "Place a test draft in Gmail") : null,
   );
@@ -1054,7 +1056,7 @@ async function viewMail() {
   });
   main.replaceChildren(
     el("h1", {}, "Mail"),
-    el("p", { class: "lede" }, "Choose Gmail drafts to put each letter in that account's Drafts folder. Paste an app password on this page first. The account password is refused. Drafts on this computer stay here as .eml files when you do not want to log in."),
+    el("p", { class: "lede" }, "With a Gmail address and an app password saved, Remove puts each letter in that account's Drafts folder. The folder on this computer is only used when Gmail is not filled in."),
     el("div", { class: "panel" }, form),
     el("h2", {}, "Unsubscribe and confirmation log"),
     el("p", { class: "meta" }, `Errors are appended to logs/unsubscribe.log under ${mail.dataDirectory}.`),

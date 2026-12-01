@@ -439,6 +439,19 @@ public class GmailDraftTests
             new RemovalDispatcher(database, protector).PlaceGmailTestDraftAsync(CancellationToken.None));
         Assert.Contains("app password", draftError.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void A_saved_gmail_password_sends_drafts_to_gmail_instead_of_the_computer_folder()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "offrecord-tests", Guid.NewGuid().ToString("N"));
+        var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
+        database.Migrate();
+        var protector = new FileSecretProtector(home);
+        var saved = new MailService(database, protector).Save(new MailInput("smtp.gmail.com", 587, "sender@gmail.com", "sender@gmail.com", "abcdabcdabcdabcd", false, "outbox"));
+
+        Assert.Equal(DeliveryMode.GmailDrafts, saved.Delivery);
+        Assert.True(saved.PlacesInGmail);
+    }
 }
 
 file sealed class ScriptedProbe : IBrokerListingProbe

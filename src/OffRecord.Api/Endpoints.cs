@@ -20,7 +20,7 @@ public static class ApiEndpoints
             {
                 brokerCount = database.CountBrokers(),
                 armed = settings.Armed,
-                delivery = Parsing.DeliveryName(settings.Delivery),
+                delivery = settings.PlacesInGmail ? "gmail" : Parsing.DeliveryName(settings.Delivery),
                 dataDirectory = database.DataDirectory,
                 people = desk.People().Select(PersonCard),
             });
@@ -331,7 +331,7 @@ public static class ApiEndpoints
         settings.From,
         passwordSet = settings.PasswordSet,
         settings.Armed,
-        delivery = Parsing.DeliveryName(settings.Delivery),
+        delivery = settings.PlacesInGmail ? "gmail" : Parsing.DeliveryName(settings.Delivery),
         dataDirectory,
     };
 

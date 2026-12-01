@@ -282,7 +282,7 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
     public async Task<DispatchResult> DispatchAsync(ComposedLetter letter, CancellationToken cancellationToken)
     {
         var settings = database.GetMailSettings();
-        if (settings.Delivery == DeliveryMode.GmailDrafts)
+        if (settings.PlacesInGmail)
         {
             await AppendGmailDraftAsync(letter, settings, cancellationToken);
             return new DispatchResult(DispatchOutcome.GmailDraft, null);
@@ -319,9 +319,9 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
     public async Task<GmailDraftReceipt> PlaceGmailTestDraftAsync(CancellationToken cancellationToken)
     {
         var settings = database.GetMailSettings();
-        if (settings.Delivery != DeliveryMode.GmailDrafts)
+        if (!settings.PlacesInGmail)
         {
-            throw new InvalidOperationException("Choose Gmail drafts on the Mail page and save before placing a test draft.");
+            throw new InvalidOperationException("Save the Gmail address and an app password on the Mail page. Until then, letters stay in the drafts folder on this computer.");
         }
 
         var account = string.IsNullOrWhiteSpace(settings.From) ? settings.Username.Trim() : settings.From.Trim();
