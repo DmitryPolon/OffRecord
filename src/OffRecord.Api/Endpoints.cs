@@ -24,11 +24,20 @@ public static class ApiEndpoints
             });
         });
 
-        api.MapGet("/brokers", (BrokerService brokers) => Results.Ok(brokers.List().Select(BrokerJson)));
+        api.MapGet("/brokers", (BrokerService brokers) =>
+        {
+            var hidden = brokers.HiddenIds();
+            return Results.Ok(brokers.List().Select(broker => BrokerJson(broker, hidden.Contains(broker.Id))));
+        });
         api.MapPost("/brokers", (BrokerBody body, BrokerService brokers) =>
         {
             var broker = brokers.Add(new BrokerInput(body.Name ?? "", body.Email ?? "", body.Website, body.OptOutUrl, body.Region, body.Category));
-            return Results.Ok(BrokerJson(broker));
+            return Results.Ok(BrokerJson(broker, false));
+        });
+        api.MapPut("/brokers/{id}/visibility", (string id, VisibilityBody body, BrokerService brokers) =>
+        {
+            brokers.SetHidden(id, body.Hidden);
+            return Results.NoContent();
         });
 
         api.MapGet("/people", (PeopleService people) => Results.Ok(people.List().Select(PersonJson)));
@@ -199,7 +208,7 @@ public static class ApiEndpoints
         card.NextRun,
     };
 
-    private static object BrokerJson(Broker broker) => new
+    private static object BrokerJson(Broker broker, bool hidden = false) => new
     {
         broker.Id,
         broker.Name,
@@ -210,6 +219,7 @@ public static class ApiEndpoints
         broker.Region,
         broker.Category,
         broker.Custom,
+        hidden,
     };
 
     private static object ReportJson(SearchReport report) => new
@@ -304,6 +314,8 @@ public sealed record PersonBody(
     string? Letter);
 
 public sealed record BrokerBody(string? Name, string? Email, string? Website, string? OptOutUrl, string? Region, string? Category);
+
+public sealed record VisibilityBody(bool Hidden);
 public sealed record FindingBody(string? BrokerId, string? Result);
 public sealed record ReportBody(List<FindingBody>? Findings);
 public sealed record ScheduleBody(bool Enabled, DateOnly? StartDate, string? Frequency);

@@ -42,6 +42,50 @@ function frequencyLabel(value) {
   }[value] || "Off";
 }
 
+function answerPill(result, checkedUrl) {
+  if (result === "not_checked" && checkedUrl) return el("span", { class: "pill warn" }, "No answer");
+  return statusPill(result);
+}
+
+function manualMarks(reportId, brokerId, result, onMarked, onHidden) {
+  const listed = el("input", { type: "checkbox" });
+  const notListed = el("input", { type: "checkbox" });
+  const hide = el("input", { type: "checkbox" });
+  listed.checked = result === "listed";
+  notListed.checked = result === "not_listed";
+  async function mark(next) {
+    await api(`/api/reports/${reportId}/findings/${encodeURIComponent(brokerId)}`, {
+      method: "PUT",
+      body: JSON.stringify({ result: next }),
+    });
+    onMarked(next);
+  }
+  listed.addEventListener("change", () => {
+    if (!listed.checked) {
+      listed.checked = true;
+      return;
+    }
+    mark("listed").catch((error) => main.prepend(banner(error.message, "error")));
+  });
+  notListed.addEventListener("change", () => {
+    if (!notListed.checked) {
+      notListed.checked = true;
+      return;
+    }
+    mark("not_listed").catch((error) => main.prepend(banner(error.message, "error")));
+  });
+  hide.addEventListener("change", () => {
+    api(`/api/brokers/${encodeURIComponent(brokerId)}/visibility`, {
+      method: "PUT",
+      body: JSON.stringify({ hidden: true }),
+    }).then(onHidden).catch((error) => main.prepend(banner(error.message, "error")));
+  });
+  return el("div", { class: "row" },
+    el("label", { class: "check" }, listed, "Manual: listed"),
+    el("label", { class: "check" }, notListed, "Manual: not listed"),
+    el("label", { class: "check" }, hide, "Do not show again"));
+}
+
 function statusPill(status) {
   const map = {
     sent: ["Sent", "clear"],
@@ -303,7 +347,7 @@ async function viewNewReport(personId) {
     api(`/api/people/${personId}`),
     api("/api/brokers"),
   ]);
-  const targets = brokers.filter((broker) => broker.searchUrl);
+  const targets = brokers.filter((broker) => broker.searchUrl && !broker.hidden);
   const rows = new Map();
   const list = el("div", { class: "panel" });
   for (const broker of targets) {
@@ -321,7 +365,11 @@ async function viewNewReport(personId) {
     list,
   );
 
+  let savedReportId = null;
+  const latest = new Map();
+
   function paint(brokerId, finding) {
+    latest.set(brokerId, finding);
     const broker = targets.find((item) => item.id === brokerId);
     const row = rows.get(brokerId);
     if (!row) return;
@@ -329,9 +377,12 @@ async function viewNewReport(personId) {
       el("div", {},
         el("strong", {}, broker?.name || finding.name || brokerId),
         " ",
-        statusPill(finding.result),
+        answerPill(finding.result, finding.checkedUrl),
         el("div", { class: "tiny" }, finding.detail || ""),
-        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Page that was checked")) : null),
+        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null),
+      savedReportId ? manualMarks(savedReportId, brokerId, finding.result, (next) => {
+        paint(brokerId, { ...finding, result: next, detail: "You marked this by hand." });
+      }, () => row.remove()) : null,
     );
     if (finding.result === "listed") {
       list.prepend(row);
@@ -356,7 +407,10 @@ async function viewNewReport(personId) {
       for (const line of text.split("\n")) {
         if (!line.trim()) continue;
         const item = JSON.parse(line);
-        if (item.reportId) saved = item;
+        if (item.reportId) {
+          saved = item;
+          savedReportId = item.reportId;
+        }
         else {
           seen.set(item.brokerId, item.result);
           paint(item.brokerId, item);
@@ -374,8 +428,9 @@ async function viewNewReport(personId) {
         break;
       }
     }
+    for (const [brokerId, finding] of latest) paint(brokerId, finding);
     const counted = [...seen.values()];
-    summary.textContent = `${counted.filter((result) => result === "listed").length} listed this name. ${counted.filter((result) => result === "not_listed").length} reported no record. ${counted.filter((result) => result === "not_checked").length} did not answer.`;
+    summary.textContent = `${counted.filter((result) => result === "listed").length} listed this name. ${counted.filter((result) => result === "not_listed").length} reported no record. ${counted.filter((result) => result === "not_checked").length} opened a page but gave no answer. Use the boxes to mark a page you opened yourself, or hide a site that asks for money or registration.`;
     if (saved?.reportId) {
       main.append(el("p", {}, el("a", { class: "btn", href: `#/reports/${saved.reportId}` }, "Open the saved report")));
     }
@@ -389,19 +444,13 @@ async function viewReport(id) {
   const brokers = await api("/api/brokers");
   const byId = new Map(brokers.map((broker) => [broker.id, broker]));
   const removals = await api(`/api/reports/${id}/removals`);
-  const listed = report.findings.filter((finding) => finding.result === "listed");
-  const notListed = report.findings.filter((finding) => finding.result === "not_listed");
-  const unanswered = report.findings.filter((finding) => finding.result === "not_checked" && finding.checkedUrl);
-  const skipped = report.findings.filter((finding) => finding.result === "not_checked" && !finding.checkedUrl);
+  const visible = report.findings.filter((finding) => !byId.get(finding.brokerId)?.hidden);
+  const hiddenCount = report.findings.length - visible.length;
+  const listed = visible.filter((finding) => finding.result === "listed");
+  const notListed = visible.filter((finding) => finding.result === "not_listed");
+  const unanswered = visible.filter((finding) => finding.result === "not_checked" && finding.checkedUrl);
+  const skipped = visible.filter((finding) => finding.result === "not_checked" && !finding.checkedUrl);
   const previewBox = el("div");
-
-  async function correct(brokerId, result) {
-    await api(`/api/reports/${id}/findings/${encodeURIComponent(brokerId)}`, {
-      method: "PUT",
-      body: JSON.stringify({ result }),
-    });
-    await viewReport(id);
-  }
 
   function findingRow(finding) {
     const broker = byId.get(finding.brokerId);
@@ -409,13 +458,11 @@ async function viewReport(id) {
       el("div", {},
         el("strong", {}, broker?.name || finding.brokerId),
         " ",
-        statusPill(finding.result),
+        answerPill(finding.result, finding.checkedUrl),
         el("div", { class: "tiny" }, finding.detail || broker?.email || "No removal email. Use the opt-out page."),
-        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Page that was checked")) : null,
+        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null,
         broker?.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null),
-      el("div", { class: "row" },
-        el("button", { class: "btn secondary", type: "button", onclick: () => correct(finding.brokerId, "listed").catch((error) => main.prepend(banner(error.message, "error"))) }, "Listed"),
-        el("button", { class: "btn secondary", type: "button", onclick: () => correct(finding.brokerId, "not_listed").catch((error) => main.prepend(banner(error.message, "error"))) }, "Not listed")));
+      manualMarks(id, finding.brokerId, finding.result, () => viewReport(id), () => viewReport(id)));
   }
 
   async function preview() {
@@ -447,8 +494,10 @@ async function viewReport(id) {
     el("div", { class: "panel" }, listed.length ? listed.map(findingRow) : el("p", {}, "No people-search page showed a record. A removal request would not name a broker.")),
     el("h2", {}, "Not listed"),
     el("div", { class: "panel" }, notListed.length ? notListed.map(findingRow) : el("p", {}, "No site reported a clear miss.")),
-    el("h2", {}, "Checked, but no answer"),
-    el("div", { class: "panel" }, unanswered.length ? unanswered.map(findingRow) : el("p", {}, "Every site that has a public name page returned a yes or a no.")),
+    el("h2", {}, "No answer"),
+    el("p", { class: "meta" }, "These pages opened, but a popup, a payment wall, or an agreement stopped a yes or no. Mark the result after you look, or hide a site that asks for money or registration."),
+    el("div", { class: "panel" }, unanswered.length ? unanswered.map(findingRow) : el("p", {}, "Every opened page returned a yes or a no.")),
+    hiddenCount ? el("p", { class: "meta" }, `${hiddenCount} sites are hidden from checks. Restore one from Brokers.`) : null,
     el("p", { class: "meta" }, skipped.length
       ? `${skipped.length} rows on this report had no name-search page.`
       : "Brokers with only a removal or unsubscribe address are on the Brokers page. They are not part of this name check."),
@@ -484,8 +533,20 @@ async function viewBrokers() {
         el("strong", {}, broker.name),
         broker.custom ? el("span", { class: "pill idle" }, "Added by you") : null,
         broker.searchUrl ? el("span", { class: "pill" }, "Name search") : el("span", { class: "pill idle" }, "Unsubscribe"),
+        broker.hidden ? el("span", { class: "pill warn" }, "Hidden from checks") : null,
         el("div", { class: "tiny" }, `${broker.category} · ${broker.email || "No removal email"}`),
-        broker.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null))));
+        broker.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null,
+        broker.searchUrl ? el("label", { class: "check" }, (() => {
+          const box = el("input", { type: "checkbox" });
+          box.checked = broker.hidden;
+          box.addEventListener("change", () => {
+            api(`/api/brokers/${encodeURIComponent(broker.id)}/visibility`, {
+              method: "PUT",
+              body: JSON.stringify({ hidden: box.checked }),
+            }).then(() => viewBrokers()).catch((error) => main.prepend(banner(error.message, "error")));
+          });
+          return box;
+        })(), "Do not show again") : null))));
   }
   query.addEventListener("input", paint);
   paint();

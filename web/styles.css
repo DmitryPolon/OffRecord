@@ -51,6 +51,7 @@ h2 { font-weight: 500; font-size: 26px; margin: 28px 0 8px; }
 .meta { color: var(--muted); font-family: "Segoe UI", sans-serif; font-size: 14px; }
 .panel { padding: 18px; margin-top: 16px; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.check { font-family: "Segoe UI", sans-serif; font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
 
 .btn, button.btn {
   border: 1px solid var(--ink);

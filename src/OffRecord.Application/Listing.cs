@@ -130,8 +130,25 @@ public static class ListingPage
             return (FindingResult.NotListed, "The search page reported no record.");
         }
 
-        return (FindingResult.NotChecked, "The page did not say whether this person is listed.");
+        if (AsksToAgreeOrPay(text))
+        {
+            return (FindingResult.NotChecked, "The page asked you to agree, register, or pay before it would show a record. Open it and mark the result by hand.");
+        }
+
+        return (FindingResult.NotChecked, "The download did not say whether this person is listed. Open the page and mark the result by hand.");
     }
+
+    private static bool AsksToAgreeOrPay(string text) =>
+        text.Contains("i agree", StringComparison.Ordinal)
+        || text.Contains("agree and continue", StringComparison.Ordinal)
+        || text.Contains("i accept", StringComparison.Ordinal)
+        || text.Contains("create an account", StringComparison.Ordinal)
+        || text.Contains("sign up", StringComparison.Ordinal)
+        || text.Contains("create account", StringComparison.Ordinal)
+        || text.Contains("credit card", StringComparison.Ordinal)
+        || text.Contains("payment method", StringComparison.Ordinal)
+        || text.Contains("start your membership", StringComparison.Ordinal)
+        || text.Contains("subscribe to see", StringComparison.Ordinal);
 
     private static string VisibleText(string body)
     {

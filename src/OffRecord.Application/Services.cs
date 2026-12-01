@@ -166,6 +166,54 @@ public sealed class BrokerService(IOffRecordDatabase database)
 
         return string.IsNullOrEmpty(slug) ? "broker" : slug;
     }
+
+    public IReadOnlySet<string> HiddenIds() => HiddenBrokers.Read(database);
+
+    public void SetHidden(string brokerId, bool hidden)
+    {
+        var broker = database.FindBroker(brokerId.Trim()) ?? throw new AppException("That broker is not on file.", 404);
+        var ids = HiddenBrokers.Read(database);
+        if (hidden)
+        {
+            ids.Add(broker.Id);
+        }
+        else
+        {
+            ids.Remove(broker.Id);
+        }
+
+        HiddenBrokers.Write(database, ids);
+    }
+}
+
+public static class HiddenBrokers
+{
+    public const string SettingKey = "brokers.hidden";
+
+    public static HashSet<string> Read(IOffRecordDatabase database)
+    {
+        var raw = database.GetSetting(SettingKey);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        try
+        {
+            var ids = System.Text.Json.JsonSerializer.Deserialize<List<string>>(raw) ?? [];
+            return ids.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public static void Write(IOffRecordDatabase database, IEnumerable<string> ids)
+    {
+        var list = ids.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToList();
+        database.SetSetting(SettingKey, System.Text.Json.JsonSerializer.Serialize(list));
+    }
 }
 
 public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBrokerListingProbe probe)
@@ -200,7 +248,10 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
         CancellationToken cancellationToken)
     {
         var person = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
-        var brokers = database.ListBrokers().Where(broker => !string.IsNullOrWhiteSpace(broker.SearchUrl)).ToList();
+        var hidden = HiddenBrokers.Read(database);
+        var brokers = database.ListBrokers()
+            .Where(broker => !string.IsNullOrWhiteSpace(broker.SearchUrl) && !hidden.Contains(broker.Id))
+            .ToList();
         var findings = new SearchFinding[brokers.Count];
         await Parallel.ForEachAsync(
             brokers.Select((broker, index) => (broker, index)),
@@ -250,7 +301,7 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
             throw new AppException("That broker is not on this report.", 404);
         }
 
-        database.UpdateFinding(reportId, id, parsed, "You corrected this result.");
+        database.UpdateFinding(reportId, id, parsed, "You marked this by hand.");
         return Get(reportId);
     }
 

@@ -221,6 +221,7 @@ public class ListingTests
         Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>View full profile</p>", "Lovelace").Result);
         Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>Just a moment while we confirm you are human.</p>", "Doe").Result);
         Assert.Equal(FindingResult.NotChecked, ListingPage.Read(403, "denied", "Doe").Result);
+        Assert.Contains("agree", ListingPage.Read(200, "<p>I agree to the terms before I can see results.</p>", "Doe").Detail, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
