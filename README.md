@@ -1,8 +1,8 @@
-# OffRecord
+# OffRecord - no-go abandoned project
 
-OffRecord keeps a private record of data-broker searches and the removal letters you send. It is for a couple of people on one computer. The broker list, the reports, and the mailbox password stay in a file on that computer.
+OffRecord keeps a private record of data-broker searches and the removal letters you send. The broker list, the reports, and the mailbox password stay in a file on that computer.
 
-The idea, and the starter catalog of brokers, come from [digisamroc/eraser](https://github.com/digisamroc/eraser). The catalog file imported here is `data/brokers.yaml` from that repository. Eraser is a Go program that emails removal requests for you. OffRecord is a separate .NET application: you run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
+The starter catalog of brokers comes from [digisamroc/eraser](https://github.com/digisamroc/eraser). The catalog file imported here is `data/brokers.yaml` from that repository. Eraser is a Go program that emails removal requests for you. OffRecord is a separate .NET application: you run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
 
 You do not need to install or run the Go version to use this.
 
