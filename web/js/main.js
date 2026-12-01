@@ -913,7 +913,7 @@ async function viewBrokers() {
             }).then(() => viewBrokers()).catch((error) => main.prepend(banner(error.message, "error")));
           });
           return box;
-        })(), "Do not show again"))));
+        })(), "Do not show again")))));
   }
   query.addEventListener("input", paint);
   kind.addEventListener("change", paint);
