@@ -442,6 +442,23 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
             """, ("$report", reportId.ToString()), ("$broker", brokerId));
     });
 
+    public void SetRemovalOutcome(Guid id, RemovalStatus status, string? error) => Locked(connection =>
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE removal_requests
+            SET status = $status, error = $error
+            WHERE id = $id
+            """;
+        command.Parameters.AddWithValue("$status", Parsing.RemovalStatusName(status));
+        command.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
+        command.Parameters.AddWithValue("$id", id.ToString());
+        if (command.ExecuteNonQuery() == 0)
+        {
+            throw new AppException("That letter is not on file.", 404);
+        }
+    });
+
     public MailSettings GetMailSettings() => Locked(connection =>
     {
         var values = ReadSettings(connection);
@@ -689,6 +706,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
             "sent" => RemovalStatus.Sent,
             "saved_to_outbox" => RemovalStatus.SavedToOutbox,
             "requested" => RemovalStatus.Requested,
+            "confirmed" => RemovalStatus.Confirmed,
             _ => RemovalStatus.Failed,
         };
         return new RemovalRequest

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -224,6 +225,54 @@ public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
         }
 
         return template;
+    }
+}
+
+public sealed class UnsubscribeLog(IOffRecordDatabase database) : IUnsubscribeLog
+{
+    public void Write(string kind, string broker, string outcome, string? error)
+    {
+        try
+        {
+            var directory = Path.Combine(database.DataDirectory, "logs");
+            Directory.CreateDirectory(directory);
+            var detail = (error ?? "").Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+            if (detail.Length > 500)
+            {
+                detail = detail[..500];
+            }
+
+            var line = $"{DateTimeOffset.UtcNow:O}\t{kind}\t{broker}\t{outcome}\t{detail}{Environment.NewLine}";
+            File.AppendAllText(Path.Combine(directory, "unsubscribe.log"), line);
+        }
+        catch (IOException)
+        {
+            // The letter row still holds the error when the log file cannot be written.
+        }
+    }
+
+    public IReadOnlyList<UnsubscribeLogEntry> Recent(int limit)
+    {
+        var path = Path.Combine(database.DataDirectory, "logs", "unsubscribe.log");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        var lines = File.ReadAllLines(path);
+        var entries = new List<UnsubscribeLogEntry>();
+        foreach (var line in lines.Reverse().Take(Math.Clamp(limit, 1, 200)))
+        {
+            var parts = line.Split('\t');
+            if (parts.Length < 4 || !DateTimeOffset.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at))
+            {
+                continue;
+            }
+
+            entries.Add(new UnsubscribeLogEntry(at, parts[1], parts[2], parts[3], parts.Length > 4 ? parts[4] : ""));
+        }
+
+        return entries;
     }
 }
 

@@ -45,12 +45,14 @@ public static class OffRecordHost
             return new HttpBrokerListingProbe(client);
         });
         builder.Services.AddSingleton<IRemovalDispatcher, RemovalDispatcher>();
+        builder.Services.AddSingleton<IUnsubscribeLog, UnsubscribeLog>();
         builder.Services.AddSingleton<PeopleService>();
         builder.Services.AddSingleton<BrokerService>();
         builder.Services.AddSingleton<ReportService>();
         builder.Services.AddSingleton(serviceProvider => new RemovalService(
             serviceProvider.GetRequiredService<IOffRecordDatabase>(),
-            serviceProvider.GetRequiredService<IRemovalDispatcher>())
+            serviceProvider.GetRequiredService<IRemovalDispatcher>(),
+            serviceProvider.GetRequiredService<IUnsubscribeLog>())
         {
             Gap = TimeSpan.FromSeconds(2),
         });

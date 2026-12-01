@@ -115,7 +115,7 @@ public class CatalogAndStoreTests
         var people = new PeopleService(database);
         var reports = new ReportService(database, clock, new ScriptedProbe());
         var dispatcher = new RemovalDispatcher(database, protector);
-        var removals = new RemovalService(database, dispatcher) { Gap = TimeSpan.Zero };
+        var removals = new RemovalService(database, dispatcher, new UnsubscribeLog(database)) { Gap = TimeSpan.Zero };
         var schedules = new ScheduleService(database, clock, reports, removals);
 
         var person = people.Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, "Providence", "RI", null, "USA", null, null, "generic"));
@@ -130,6 +130,12 @@ public class CatalogAndStoreTests
         Assert.Contains("jane.doe@example.com", stored!.Body);
         Assert.Contains("Spokeo", stored.Body);
         Assert.True(File.Exists(Directory.GetFiles(Path.Combine(home, "outbox"), "*.eml").Single()));
+        var noted = removals.Confirm(stored.Id, confirmed: false, note: "The mailbox rejected the address.");
+        Assert.Equal("The mailbox rejected the address.", noted.Error);
+        var log = File.ReadAllText(Path.Combine(home, "logs", "unsubscribe.log"));
+        Assert.Contains("unsubscribe", log);
+        Assert.Contains("confirmation", log);
+        Assert.Contains("The mailbox rejected the address.", log);
 
         schedules.Save(person.Id, new ScheduleInput(true, clock.Today, "monthly"));
         var ran = await schedules.RunDueAsync(CancellationToken.None);
@@ -281,7 +287,7 @@ public class HandMarkTests
         var person = new PeopleService(database).Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, null, null, null, null, null, null, "generic"));
         var report = new ReportService(database, new TestClock(new DateOnly(2026, 5, 4)), new ScriptedProbe())
             .FileManual(person.Id, [new FindingInput("spokeo", "not_listed")]);
-        var removals = new RemovalService(database, new RemovalDispatcher(database, new FileSecretProtector(home))) { Gap = TimeSpan.Zero };
+        var removals = new RemovalService(database, new RemovalDispatcher(database, new FileSecretProtector(home)), new UnsubscribeLog(database)) { Gap = TimeSpan.Zero };
 
         removals.Note(report.Id, "spokeo", true);
         var stored = database.ListRemovals(person.Id, report.Id);

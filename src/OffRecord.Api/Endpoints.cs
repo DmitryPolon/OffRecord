@@ -114,6 +114,14 @@ public static class ApiEndpoints
             Results.Ok(removals.Preview(id)));
         api.MapPost("/reports/{id:guid}/removals", (Guid id, bool? again, RemovalService removals, CancellationToken cancellationToken) =>
             Send(removals, id, again ?? false, cancellationToken));
+        api.MapPost("/reports/{id:guid}/removals/{brokerId}", async (Guid id, string brokerId, RemovalService removals, CancellationToken cancellationToken) =>
+        {
+            var saved = await removals.SendOneAsync(id, brokerId, cancellationToken);
+            return Results.Ok(RemovalJson(saved, includeBody: false));
+        });
+        api.MapPost("/removals/{id:guid}/confirmation", (Guid id, ConfirmationBody body, RemovalService removals) =>
+            Results.Ok(RemovalJson(removals.Confirm(id, body.Confirmed, body.Note), includeBody: true)));
+        api.MapGet("/logs/unsubscribe", (IUnsubscribeLog log) => Results.Ok(log.Recent(80)));
         api.MapGet("/reports/{id:guid}/removals", (Guid id, RemovalService removals) =>
             Results.Ok(removals.ListForReport(id).Select(item => RemovalJson(item, includeBody: false))));
         api.MapGet("/removals/{id:guid}", (Guid id, RemovalService removals) => Results.Ok(RemovalJson(removals.Get(id), includeBody: true)));
@@ -325,6 +333,8 @@ public sealed record BrokerBody(string? Name, string? Email, string? Website, st
 public sealed record VisibilityBody(bool Hidden);
 
 public sealed record RemovalNoteBody(bool Requested);
+
+public sealed record ConfirmationBody(bool Confirmed, string? Note);
 public sealed record FindingBody(string? BrokerId, string? Result);
 public sealed record ReportBody(List<FindingBody>? Findings);
 public sealed record ScheduleBody(bool Enabled, DateOnly? StartDate, string? Frequency);

@@ -94,6 +94,7 @@ public static class Parsing
         RemovalStatus.Sent => "sent",
         RemovalStatus.SavedToOutbox => "saved_to_outbox",
         RemovalStatus.Requested => "requested",
+        RemovalStatus.Confirmed => "confirmed",
         _ => "failed",
     };
 }

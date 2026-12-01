@@ -48,7 +48,7 @@ dotnet run --project src/OffRecord.Windows
 
 The shell starts the service on `http://127.0.0.1:4747` and opens it. The pages are the skin. Reports, letters, and the schedule run in the service behind them.
 
-On Windows, when `D:\` is available, the database, the mailbox key, and the outbox are created at `D:\Code\Code\OffRecord`. The app creates that folder on first launch. If `D:\` is missing, it uses `%LOCALAPPDATA%\OffRecord`. On Linux it uses `~/.local/share/OffRecord`. Set `OFFRECORD_HOME` to choose a different folder. The mailbox password is encrypted with a key in that same folder. It is not written into the letter log.
+On Windows, when `D:\` is available, the database, the mailbox key, the outbox, and `logs/unsubscribe.log` are created at `D:\Code\Code\OffRecord`. Unsubscribe failures and confirmation errors are appended to that log and listed on the Mail page. The app creates that folder on first launch. If `D:\` is missing, it uses `%LOCALAPPDATA%\OffRecord`. On Linux it uses `~/.local/share/OffRecord`. Set `OFFRECORD_HOME` to choose a different folder. The mailbox password is encrypted with a key in that same folder. It is not written into the letter log.
 
 ## Try it without mailing a broker
 

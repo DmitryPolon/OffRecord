@@ -348,7 +348,7 @@ public sealed record LetterPreview(string BrokerId, string BrokerName, string To
 
 public sealed record RemovalBatch(int Recorded, int Sent, int Outbox, int Failed, IReadOnlyList<RemovalRequest> Removals);
 
-public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatcher dispatcher)
+public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatcher dispatcher, IUnsubscribeLog log)
 {
     public const int MaxPerReport = 100;
     public TimeSpan Gap { get; init; } = TimeSpan.FromSeconds(2);
@@ -404,7 +404,9 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             }
             catch (InvalidOperationException exception)
             {
-                saved.Add(Store(person, report, broker, new ComposedLetter(broker.Email, from, person.Emails[0], "(not sent)", ""), RemovalStatus.Failed, exception.Message));
+                var message = SafeError(exception);
+                saved.Add(Store(person, report, broker, new ComposedLetter(broker.Email, from, person.Emails[0], "(not sent)", ""), RemovalStatus.Failed, message));
+                log.Write("unsubscribe", broker.Name, "failed", message);
                 failed++;
                 continue;
             }
@@ -414,6 +416,7 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
                 var result = await dispatcher.DispatchAsync(letter, cancellationToken);
                 var status = result.Outcome == DispatchOutcome.Sent ? RemovalStatus.Sent : RemovalStatus.SavedToOutbox;
                 saved.Add(Store(person, report, broker, letter, status, null));
+                log.Write("unsubscribe", broker.Name, Parsing.RemovalStatusName(status), null);
                 if (status == RemovalStatus.Sent)
                 {
                     sent++;
@@ -425,12 +428,86 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                saved.Add(Store(person, report, broker, letter, RemovalStatus.Failed, SafeError(exception)));
+                var message = SafeError(exception);
+                saved.Add(Store(person, report, broker, letter, RemovalStatus.Failed, message));
+                log.Write("unsubscribe", broker.Name, "failed", message);
                 failed++;
             }
         }
 
         return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
+    }
+
+    public async Task<RemovalRequest> SendOneAsync(Guid reportId, string brokerId, CancellationToken cancellationToken)
+    {
+        var report = database.FindReport(reportId) ?? throw new AppException("That report is not on file.", 404);
+        var person = database.FindPerson(report.PersonId) ?? throw new AppException("That person is not on file.", 404);
+        var broker = database.FindBroker(brokerId.Trim()) ?? throw new AppException("That broker is not on file.", 404);
+        if (string.IsNullOrWhiteSpace(broker.Email))
+        {
+            var message = "That broker has no removal email. Open the removal page instead.";
+            log.Write("unsubscribe", broker.Name, "failed", message);
+            throw new AppException(message);
+        }
+
+        database.SetRemovalRequested(report.Id, broker.Id, true);
+
+        var already = database.ListRemovals(null, report.Id)
+            .Any(removal => removal.BrokerId.Equals(broker.Id, StringComparison.OrdinalIgnoreCase) && removal.Status != RemovalStatus.Requested);
+        if (already)
+        {
+            var message = "A removal for this broker is already logged.";
+            log.Write("unsubscribe", broker.Name, "failed", message);
+            throw new AppException(message);
+        }
+
+        var from = FromAddress();
+        ComposedLetter letter;
+        try
+        {
+            letter = LetterComposer.Compose(person, broker, from);
+        }
+        catch (InvalidOperationException exception)
+        {
+            var message = SafeError(exception);
+            log.Write("unsubscribe", broker.Name, "failed", message);
+            return Store(person, report, broker, new ComposedLetter(broker.Email, from, person.Emails.FirstOrDefault() ?? from, "(not sent)", ""), RemovalStatus.Failed, message);
+        }
+
+        try
+        {
+            var result = await dispatcher.DispatchAsync(letter, cancellationToken);
+            var status = result.Outcome == DispatchOutcome.Sent ? RemovalStatus.Sent : RemovalStatus.SavedToOutbox;
+            log.Write("unsubscribe", broker.Name, Parsing.RemovalStatusName(status), null);
+            return Store(person, report, broker, letter, status, null);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            var message = SafeError(exception);
+            log.Write("unsubscribe", broker.Name, "failed", message);
+            return Store(person, report, broker, letter, RemovalStatus.Failed, message);
+        }
+    }
+
+    public RemovalRequest Confirm(Guid id, bool confirmed, string? note)
+    {
+        var removal = Get(id);
+        if (confirmed)
+        {
+            database.SetRemovalOutcome(removal.Id, RemovalStatus.Confirmed, null);
+            log.Write("confirmation", removal.BrokerName, "confirmed", null);
+            return Get(id);
+        }
+
+        var error = string.IsNullOrWhiteSpace(note) ? "No confirmation came back." : note.Trim();
+        if (error.Length > 300)
+        {
+            error = error[..300];
+        }
+
+        database.SetRemovalOutcome(removal.Id, removal.Status, error);
+        log.Write("confirmation", removal.BrokerName, "error", error);
+        return Get(id);
     }
 
     public void Note(Guid reportId, string brokerId, bool requested)

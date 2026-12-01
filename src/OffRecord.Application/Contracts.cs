@@ -33,6 +33,14 @@ public interface IRemovalDispatcher
     Task<DispatchResult> DispatchAsync(ComposedLetter letter, CancellationToken cancellationToken);
 }
 
+public interface IUnsubscribeLog
+{
+    void Write(string kind, string broker, string outcome, string? error);
+    IReadOnlyList<UnsubscribeLogEntry> Recent(int limit);
+}
+
+public sealed record UnsubscribeLogEntry(DateTimeOffset At, string Kind, string Broker, string Outcome, string Error);
+
 public sealed class MailSettings
 {
     public string Host { get; init; } = "";
@@ -77,6 +85,7 @@ public interface IOffRecordDatabase
     IReadOnlyList<RemovalRequest> ListRemovals(Guid? personId, Guid? reportId);
     bool ReportHasRemovals(Guid reportId);
     void DeleteRequestedRemoval(Guid reportId, string brokerId);
+    void SetRemovalOutcome(Guid id, RemovalStatus status, string? error);
 
     MailSettings GetMailSettings();
     void SaveMailSettings(MailSettings settings);
