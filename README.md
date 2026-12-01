@@ -6,6 +6,8 @@ The starter catalog of brokers comes from [digisamroc/eraser](https://github.com
 
 You do not need to install or run the Go version to use this.
 
+This repository does not contain a mailbox password, an encryption key, a database, or a person's report. Those stay in the data folder on the computer that runs the app. The service listens only on localhost.
+
 ## What a report is
 
 A report is a date plus one result for every broker. For each people-search broker that publishes a name page, the service requests that page with the person's first and last name and records **listed**, **not listed**, or **not checked**. Email, phone, street address, and date of birth are not sent. Marketing entries in the catalog have an opt-out address and no public listing page, so they stay not checked. If a line is wrong, correct it on the report before recording a letter.

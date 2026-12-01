@@ -5,6 +5,8 @@ obj/
 *.suo
 *.db
 *.db-*
+*.key
+*.eml
 secret.key
 outbox/
 TestResults/

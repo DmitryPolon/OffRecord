@@ -1,4 +1,5 @@
 using System.Net;
+using OffRecord.Api;
 using OffRecord.Application;
 using OffRecord.Domain;
 using OffRecord.Infrastructure;
@@ -12,6 +13,14 @@ public class PathTests
     {
         Assert.Equal(@"D:\Code\Code\OffRecord", OffRecordPaths.ResolveHome(null, windowsDriveReady: true, fallback: @"C:\Users\ada\AppData\Local\OffRecord"));
         Assert.Equal(@"C:\Users\ada\AppData\Local\OffRecord", OffRecordPaths.ResolveHome(null, windowsDriveReady: false, fallback: @"C:\Users\ada\AppData\Local\OffRecord"));
+    }
+
+    [Fact]
+    public void The_service_refuses_to_listen_beyond_localhost()
+    {
+        Assert.Equal("http://127.0.0.1:4747", OffRecordHost.RequireLoopback(null));
+        Assert.Equal("http://localhost:4747", OffRecordHost.RequireLoopback("http://localhost:4747"));
+        Assert.Throws<InvalidOperationException>(() => OffRecordHost.RequireLoopback("http://0.0.0.0:4747"));
     }
 }
 
@@ -199,8 +208,8 @@ public class ListingTests
     {
         Assert.Equal(FindingResult.NotListed, ListingPage.Read(200, "<p>We could not find any records for that name.</p>", "Doe").Result);
         Assert.Equal(FindingResult.Listed, ListingPage.Read(200, "<p>Jane Doe, 40 years old. View full profile.</p>", "Doe").Result);
-        Assert.Equal(FindingResult.Listed, ListingPage.Read(200, "We've found 8 records for Dmitry Polonsky. Lives in: Keller, TX. VIEW FULL ADDRESS", "Polonsky").Result);
-        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>View full profile</p>", "Polonsky").Result);
+        Assert.Equal(FindingResult.Listed, ListingPage.Read(200, "We've found 2 records for Ada Lovelace. Lives in: Example City. VIEW FULL ADDRESS", "Lovelace").Result);
+        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>View full profile</p>", "Lovelace").Result);
         Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>Just a moment while we confirm you are human.</p>", "Doe").Result);
         Assert.Equal(FindingResult.NotChecked, ListingPage.Read(403, "denied", "Doe").Result);
     }

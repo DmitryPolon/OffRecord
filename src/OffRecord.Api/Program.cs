@@ -14,12 +14,7 @@ public static class OffRecordHost
     public static WebApplication Build(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
-        var url = Environment.GetEnvironmentVariable("OFFRECORD_URL");
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            url = "http://127.0.0.1:4747";
-        }
-
+        var url = RequireLoopback(Environment.GetEnvironmentVariable("OFFRECORD_URL"));
         builder.WebHost.UseUrls(url);
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
@@ -100,10 +95,10 @@ public static class OffRecordHost
         });
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/api")
-                && HttpMethods.IsPost(context.Request.Method)
-                || context.Request.Path.StartsWithSegments("/api")
-                && (HttpMethods.IsPut(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method)))
+            var changing = HttpMethods.IsPost(context.Request.Method)
+                || HttpMethods.IsPut(context.Request.Method)
+                || HttpMethods.IsDelete(context.Request.Method);
+            if (context.Request.Path.StartsWithSegments("/api") && changing)
             {
                 if (context.Request.Headers["X-OffRecord"] != "1")
                 {
@@ -146,6 +141,29 @@ public static class OffRecordHost
             await context.Response.SendFileAsync(Path.Combine(webRoot, "index.html"));
         });
         return app;
+    }
+
+    public static string RequireLoopback(string? configured)
+    {
+        var url = string.IsNullOrWhiteSpace(configured) ? "http://127.0.0.1:4747" : configured.Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || !IsLoopbackHost(uri.IdnHost))
+        {
+            throw new InvalidOperationException("OffRecord only listens on localhost.");
+        }
+
+        return url;
+    }
+
+    private static bool IsLoopbackHost(string host)
+    {
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
     }
 
     public static string FindWebRoot()
