@@ -286,10 +286,12 @@ public class HandMarkTests
         removals.Note(report.Id, "spokeo", true);
         var stored = database.ListRemovals(person.Id, report.Id);
         Assert.Equal(RemovalStatus.Requested, Assert.Single(stored).Status);
+        Assert.True(database.FindReport(report.Id)!.Findings.Single(finding => finding.BrokerId == "spokeo").RemovalRequested);
         Assert.False(database.ReportHasRemovals(report.Id));
 
         removals.Note(report.Id, "spokeo", false);
         Assert.Empty(database.ListRemovals(person.Id, report.Id));
+        Assert.False(database.FindReport(report.Id)!.Findings.Single(finding => finding.BrokerId == "spokeo").RemovalRequested);
     }
 }
 

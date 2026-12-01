@@ -105,6 +105,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
             """);
         EnsureColumn(connection, "search_findings", "detail", "TEXT");
         EnsureColumn(connection, "search_findings", "checked_url", "TEXT");
+        EnsureColumn(connection, "search_findings", "removal_requested", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn(connection, "brokers", "search_url", "TEXT");
     });
 
@@ -266,14 +267,15 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         {
             using var findingCommand = connection.CreateCommand();
             findingCommand.CommandText = """
-                INSERT INTO search_findings (report_id, broker_id, result, detail, checked_url)
-                VALUES ($report, $broker, $result, $detail, $url)
+                INSERT INTO search_findings (report_id, broker_id, result, detail, checked_url, removal_requested)
+                VALUES ($report, $broker, $result, $detail, $url, $removal)
                 """;
             findingCommand.Parameters.AddWithValue("$report", report.Id.ToString());
             findingCommand.Parameters.AddWithValue("$broker", finding.BrokerId);
             findingCommand.Parameters.AddWithValue("$result", Parsing.FindingName(finding.Result));
             findingCommand.Parameters.AddWithValue("$detail", (object?)finding.Detail ?? DBNull.Value);
             findingCommand.Parameters.AddWithValue("$url", (object?)finding.CheckedUrl ?? DBNull.Value);
+            findingCommand.Parameters.AddWithValue("$removal", finding.RemovalRequested ? 1 : 0);
             findingCommand.ExecuteNonQuery();
         }
 
@@ -296,6 +298,34 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         {
             throw new AppException("That broker is not on this report.", 404);
         }
+    });
+
+    public void SetRemovalRequested(Guid reportId, string brokerId, bool requested) => Locked(connection =>
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE search_findings
+            SET removal_requested = $removal
+            WHERE report_id = $report AND broker_id = $broker COLLATE NOCASE
+            """;
+        command.Parameters.AddWithValue("$removal", requested ? 1 : 0);
+        command.Parameters.AddWithValue("$report", reportId.ToString());
+        command.Parameters.AddWithValue("$broker", brokerId);
+        if (command.ExecuteNonQuery() > 0)
+        {
+            return;
+        }
+
+        using var insert = connection.CreateCommand();
+        insert.CommandText = """
+            INSERT INTO search_findings (report_id, broker_id, result, detail, checked_url, removal_requested)
+            VALUES ($report, $broker, 'not_checked', $detail, NULL, $removal)
+            """;
+        insert.Parameters.AddWithValue("$report", reportId.ToString());
+        insert.Parameters.AddWithValue("$broker", brokerId);
+        insert.Parameters.AddWithValue("$detail", requested ? "Removal requested by hand." : "You marked this by hand.");
+        insert.Parameters.AddWithValue("$removal", requested ? 1 : 0);
+        insert.ExecuteNonQuery();
     });
 
     public SearchReport? FindReport(Guid id) => Locked(connection =>
@@ -546,7 +576,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
     private static List<SearchFinding> LoadFindings(SqliteConnection connection, Guid reportId)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT broker_id, result, detail, checked_url FROM search_findings WHERE report_id = $id";
+        command.CommandText = "SELECT broker_id, result, detail, checked_url, removal_requested FROM search_findings WHERE report_id = $id";
         command.Parameters.AddWithValue("$id", reportId.ToString());
         using var reader = command.ExecuteReader();
         var list = new List<SearchFinding>();
@@ -558,6 +588,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
                 Result = Parsing.Finding(reader.GetString(1)),
                 Detail = reader.IsDBNull(2) ? null : reader.GetString(2),
                 CheckedUrl = reader.IsDBNull(3) ? null : reader.GetString(3),
+                RemovalRequested = !reader.IsDBNull(4) && reader.GetInt32(4) == 1,
             });
         }
 

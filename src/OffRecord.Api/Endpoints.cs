@@ -133,6 +133,7 @@ public static class ApiEndpoints
                         reportId = result.ReportId,
                         searchedAt = result.SearchedAt,
                         result = Parsing.FindingName(result.Result),
+                        removalRequested = result.RemovalRequested,
                     }),
                     lastRemoval = row.LastRemoval is null ? null : RemovalJson(row.LastRemoval, includeBody: false),
                 }),
@@ -243,6 +244,7 @@ public static class ApiEndpoints
             result = Parsing.FindingName(finding.Result),
             finding.Detail,
             finding.CheckedUrl,
+            finding.RemovalRequested,
         }),
     };
 

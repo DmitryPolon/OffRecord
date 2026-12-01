@@ -439,19 +439,16 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
         var person = database.FindPerson(report.PersonId) ?? throw new AppException("That person is not on file.", 404);
         var id = brokerId.Trim();
         var broker = database.FindBroker(id) ?? throw new AppException("That broker is not on file.", 404);
-        if (report.Findings.All(finding => !finding.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new AppException("That broker is not on this report.", 404);
-        }
+        database.SetRemovalRequested(report.Id, broker.Id, requested);
 
         if (!requested)
         {
-            database.DeleteRequestedRemoval(report.Id, id);
+            database.DeleteRequestedRemoval(report.Id, broker.Id);
             return;
         }
 
         var already = database.ListRemovals(null, report.Id)
-            .Any(removal => removal.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase));
+            .Any(removal => removal.BrokerId.Equals(broker.Id, StringComparison.OrdinalIgnoreCase));
         if (already)
         {
             return;
@@ -750,7 +747,7 @@ public sealed class DashboardService(IOffRecordDatabase database, IClock clock)
 
 public sealed record BrokerHistory(
     Broker Broker,
-    IReadOnlyList<(Guid ReportId, DateTimeOffset SearchedAt, FindingResult Result)> Results,
+    IReadOnlyList<(Guid ReportId, DateTimeOffset SearchedAt, FindingResult Result, bool RemovalRequested)> Results,
     RemovalRequest? LastRemoval);
 
 public sealed class CaseFileService(IOffRecordDatabase database)
@@ -776,7 +773,7 @@ public sealed class CaseFileService(IOffRecordDatabase database)
             var results = reports
                 .Select(report => (report, finding: report.Findings.FirstOrDefault(item => item.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase))))
                 .Where(pair => pair.finding is not null)
-                .Select(pair => (pair.report.Id, pair.report.SearchedAt, pair.finding!.Result))
+                .Select(pair => (pair.report.Id, pair.report.SearchedAt, pair.finding!.Result, pair.finding.RemovalRequested))
                 .ToList();
             var last = removals.Where(removal => removal.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(removal => removal.CreatedAt)

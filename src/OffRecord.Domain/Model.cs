@@ -87,6 +87,7 @@ public sealed record SearchFinding
     public required FindingResult Result { get; init; }
     public string? Detail { get; init; }
     public string? CheckedUrl { get; init; }
+    public bool RemovalRequested { get; init; }
 }
 
 public sealed record SearchReport

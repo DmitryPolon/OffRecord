@@ -362,8 +362,8 @@ async function viewPerson(id) {
         el("tbody", {}, file.brokers.map((row) => {
           const latest = row.results[row.results.length - 1];
           const box = el("input", { type: "checkbox" });
-          const locked = row.lastRemoval && row.lastRemoval.status !== "requested";
-          box.checked = !!row.lastRemoval;
+          const locked = row.lastRemoval && row.lastRemoval.reportId === latest?.reportId && row.lastRemoval.status !== "requested";
+          box.checked = !!(latest?.removalRequested || (row.lastRemoval && row.lastRemoval.reportId === latest?.reportId));
           box.disabled = locked || !latest;
           box.addEventListener("change", () => {
             api(`/api/reports/${latest.reportId}/findings/${encodeURIComponent(row.broker.id)}/removal`, {
@@ -603,10 +603,14 @@ async function viewNewReport(personId) {
         });
       }
       if (intent.removalRequested !== undefined) {
-        await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}/removal`, {
-          method: "PUT",
-          body: JSON.stringify({ requested: intent.removalRequested }),
-        });
+        try {
+          await api(`/api/reports/${savedReportId}/findings/${encodeURIComponent(brokerId)}/removal`, {
+            method: "PUT",
+            body: JSON.stringify({ requested: intent.removalRequested }),
+          });
+        } catch (error) {
+          main.prepend(banner(error.message, "error"));
+        }
       }
     }
     pending.clear();
@@ -709,7 +713,7 @@ async function viewReport(id) {
   const entries = report.findings.map((finding) => ({
     finding: {
       ...finding,
-      removalRequested: removals.some((removal) => removal.brokerId === finding.brokerId),
+      removalRequested: !!finding.removalRequested || removals.some((removal) => removal.brokerId === finding.brokerId),
       hidden: !!byId.get(finding.brokerId)?.hidden,
     },
     name: byId.get(finding.brokerId)?.name || finding.brokerId,

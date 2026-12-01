@@ -67,6 +67,7 @@ public interface IOffRecordDatabase
 
     void SaveReport(SearchReport report);
     void UpdateFinding(Guid reportId, string brokerId, FindingResult result, string detail);
+    void SetRemovalRequested(Guid reportId, string brokerId, bool requested);
     SearchReport? FindReport(Guid id);
     IReadOnlyList<SearchReport> ListReports(Guid personId);
     SearchReport? LatestReport(Guid personId);
