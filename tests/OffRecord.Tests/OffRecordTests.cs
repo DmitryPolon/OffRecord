@@ -434,6 +434,10 @@ public class GmailDraftTests
 
         Assert.Contains("app password", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.False(Directory.Exists(Path.Combine(home, "drafts")));
+
+        var draftError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new RemovalDispatcher(database, protector).PlaceGmailTestDraftAsync(CancellationToken.None));
+        Assert.Contains("app password", draftError.Message, StringComparison.OrdinalIgnoreCase);
     }
 }
 

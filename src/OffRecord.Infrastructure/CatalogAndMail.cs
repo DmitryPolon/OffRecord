@@ -316,7 +316,26 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         await File.WriteAllBytesAsync(path, bytes, cancellationToken);
     }
 
-    private async Task AppendGmailDraftAsync(ComposedLetter letter, MailSettings settings, CancellationToken cancellationToken)
+    public async Task<GmailDraftReceipt> PlaceGmailTestDraftAsync(CancellationToken cancellationToken)
+    {
+        var settings = database.GetMailSettings();
+        if (settings.Delivery != DeliveryMode.GmailDrafts)
+        {
+            throw new InvalidOperationException("Choose Gmail drafts on the Mail page and save before placing a test draft.");
+        }
+
+        var account = string.IsNullOrWhiteSpace(settings.From) ? settings.Username.Trim() : settings.From.Trim();
+        MailSafety.RequireAddress(account, "From address");
+        var letter = new ComposedLetter(
+            account,
+            account,
+            account,
+            "OffRecord draft test",
+            "This is a test draft from OffRecord. It was saved in Gmail and was not sent.\n");
+        return await AppendGmailDraftAsync(letter, settings, cancellationToken);
+    }
+
+    private async Task<GmailDraftReceipt> AppendGmailDraftAsync(ComposedLetter letter, MailSettings settings, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrEmpty(settings.ProtectedPassword))
         {
@@ -338,9 +357,23 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
                 throw new InvalidOperationException(ExplainGmailLogin(exception.Message), exception);
             }
 
-            var drafts = GmailDraftsFolder(client);
+            var drafts = await GmailDraftsFolderAsync(client, cancellationToken);
             await drafts.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
-            await drafts.AppendAsync(message, MessageFlags.Draft, cancellationToken);
+            await drafts.StatusAsync(StatusItems.Count, cancellationToken);
+            var before = drafts.Count;
+            var uid = await drafts.AppendAsync(message, MessageFlags.Draft, DateTimeOffset.UtcNow, cancellationToken);
+            await drafts.StatusAsync(StatusItems.Count, cancellationToken);
+            var id = uid.HasValue ? uid.Value.Id.ToString() : "";
+            if (drafts.Count < before + 1 && id.Length == 0)
+            {
+                throw new InvalidOperationException($"Gmail signed in as {settings.Username.Trim()} but did not add a message to {drafts.FullName}.");
+            }
+
+            return new GmailDraftReceipt(settings.Username.Trim(), drafts.FullName, id, drafts.Count, letter.To, letter.Subject);
+        }
+        catch (Exception exception) when (exception is not InvalidOperationException and not OperationCanceledException)
+        {
+            throw new InvalidOperationException(ExplainImapFailure(exception.Message), exception);
         }
         finally
         {
@@ -352,19 +385,51 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         }
     }
 
-    private static IMailFolder GmailDraftsFolder(ImapClient client)
+    private static async Task<IMailFolder> GmailDraftsFolderAsync(ImapClient client, CancellationToken cancellationToken)
     {
-        IMailFolder? folder;
         try
         {
-            folder = client.GetFolder(SpecialFolder.Drafts);
+            var special = client.GetFolder(SpecialFolder.Drafts);
+            if (special is not null)
+            {
+                return special;
+            }
         }
-        catch (FolderNotFoundException)
+        catch (Exception exception) when (exception is FolderNotFoundException or NotSupportedException)
         {
-            folder = client.GetFolder("[Gmail]/Drafts");
         }
 
-        return folder ?? throw new InvalidOperationException("Gmail did not show a Drafts folder for this account.");
+        if (client.PersonalNamespaces.Count == 0)
+        {
+            throw new InvalidOperationException("Gmail did not list any mail folders. In Gmail, open Settings, Forwarding and POP/IMAP, and turn IMAP on.");
+        }
+
+        var root = client.GetFolder(client.PersonalNamespaces[0]);
+        var found = await FindDraftsFolderAsync(root, cancellationToken);
+        return found ?? throw new InvalidOperationException("Gmail did not show a Drafts folder. In Gmail, open Settings, Forwarding and POP/IMAP, and turn IMAP on.");
+    }
+
+    private static async Task<IMailFolder?> FindDraftsFolderAsync(IMailFolder parent, CancellationToken cancellationToken)
+    {
+        var children = await parent.GetSubfoldersAsync(false, cancellationToken);
+        foreach (var folder in children)
+        {
+            if (folder.Attributes.HasFlag(FolderAttributes.Drafts) || folder.Name.Equals("Drafts", StringComparison.OrdinalIgnoreCase))
+            {
+                return folder;
+            }
+        }
+
+        foreach (var folder in children)
+        {
+            var nested = await FindDraftsFolderAsync(folder, cancellationToken);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     private static bool IsGmailLoginRefusal(Exception exception) =>
@@ -382,6 +447,17 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         }
 
         return "Gmail refused the login. Use an app password from https://myaccount.google.com/apppasswords on the Mail page.";
+    }
+
+    private static string ExplainImapFailure(string? detail)
+    {
+        if (!string.IsNullOrWhiteSpace(detail) && detail.Contains("IMAP", StringComparison.OrdinalIgnoreCase) && detail.Contains("disabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Gmail has IMAP turned off. In Gmail, open Settings, Forwarding and POP/IMAP, turn IMAP on, then try again.";
+        }
+
+        var message = string.IsNullOrWhiteSpace(detail) ? "Gmail did not accept the draft." : detail.Trim();
+        return message.Length > 300 ? message[..300] : message;
     }
 
     private async Task SendSmtpAsync(ComposedLetter letter, MailSettings settings, CancellationToken cancellationToken)

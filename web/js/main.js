@@ -1028,7 +1028,16 @@ async function viewMail() {
     el("p", { class: "meta" }, "Port 465 uses implicit TLS. Other ports use STARTTLS. A connection without TLS is refused. The password is encrypted in the local data folder and is not shown again."),
     el("p", { class: "meta" }, `Drafts are saved in the drafts folder under ${mail.dataDirectory}. Open one and send it from your mail program.`),
     el("button", { class: "btn", type: "submit" }, "Save mail"),
+    mail.delivery === "gmail" ? el("button", { class: "btn secondary", type: "button", id: "draft-test" }, "Place a test draft in Gmail") : null,
   );
+  form.querySelector("#draft-test")?.addEventListener("click", async () => {
+    try {
+      const result = await api("/api/mail/draft-test", { method: "POST", body: "{}" });
+      main.prepend(banner(`Gmail accepted "${result.subject}" in ${result.folder} for ${result.account}. That folder now has ${result.count}. Refresh Gmail while signed in as ${result.account}.`));
+    } catch (error) {
+      main.prepend(banner(error.message, "error"));
+    }
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form).entries());

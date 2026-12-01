@@ -178,6 +178,19 @@ public static class ApiEndpoints
         api.MapGet("/mail", (MailService mail, IOffRecordDatabase database) => MailJson(mail.Get(), database.DataDirectory));
         api.MapPut("/mail", (MailBody body, MailService mail, IOffRecordDatabase database) =>
             MailJson(mail.Save(new MailInput(body.Host ?? "", body.Port, body.Username ?? "", body.From ?? "", body.Password, body.Armed, body.Delivery ?? "outbox")), database.DataDirectory));
+        api.MapPost("/mail/draft-test", async (IRemovalDispatcher dispatcher, CancellationToken cancellationToken) =>
+        {
+            var receipt = await dispatcher.PlaceGmailTestDraftAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                account = receipt.Account,
+                folder = receipt.Folder,
+                uid = receipt.Uid,
+                count = receipt.Count,
+                to = receipt.To,
+                subject = receipt.Subject,
+            });
+        });
 
         api.MapGet("/people/{id:guid}/privacy", (Guid id, PrivacyService privacy) => Results.Ok(PrivacyJson(id, privacy)));
         api.MapPut("/people/{id:guid}/privacy/freezes/{bureau}", (Guid id, string bureau, FreezeBody body, PrivacyService privacy) =>

@@ -29,9 +29,13 @@ public enum DispatchOutcome
 
 public sealed record DispatchResult(DispatchOutcome Outcome, string? Error);
 
+public sealed record GmailDraftReceipt(string Account, string Folder, string? Uid, int Count, string To, string Subject);
+
 public interface IRemovalDispatcher
 {
     Task<DispatchResult> DispatchAsync(ComposedLetter letter, CancellationToken cancellationToken);
+
+    Task<GmailDraftReceipt> PlaceGmailTestDraftAsync(CancellationToken cancellationToken);
 }
 
 public interface IUnsubscribeLog
