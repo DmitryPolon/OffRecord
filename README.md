@@ -2,7 +2,7 @@
 
 OffRecord keeps a private record of data-broker searches and the removal letters you send. The broker list, the reports, and the mailbox password stay in a file on that computer.
 
-A report checks the name-search pages in [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`, checked on 23 November 2026. The file imported here is `data/catalog.json`, which keeps each broker's removal page and removal email from that file. Unsubscribe addresses that are only in [digisamroc/eraser](https://github.com/digisamroc/eraser) `data/brokers.yaml` are kept as well. Eraser is a Go program that emails removal requests for you. OffRecord is a separate .NET application: you run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
+A report checks the name-search pages in [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`, checked on 23 November 2026. The file imported here is `data/catalog.json`, which keeps each broker's removal page and removal email from that file. A sample of the broker list, the unsubscribe addresses that appear in [digisamroc/eraser](https://github.com/digisamroc/eraser) `data/brokers.yaml`, is kept as well. You run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
 
 You do not need to install or run the Go version to use this.
 
@@ -100,4 +100,4 @@ SQLite ships inside the program. You do not install it, and you do not run SQL S
 
 ## Credit
 
-OffRecord follows the idea in [digisamroc/eraser](https://github.com/digisamroc/eraser): a local tool that asks data brokers to delete personal information, using a catalog you can read. `data/brokers.yaml` is that repository's broker file, and its removal and unsubscribe addresses are included. The name-search pages and the rest of the removal pages come from [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`. That repository is MIT-licensed. Its sources keep their own terms: PersProtect is CC BY 4.0, The Markup / CalMatters data is Apache 2.0, and the California Privacy Protection Agency broker registry keeps its own terms. Thank you to digisamroc and to cvs0 for publishing the lists.
+The idea for OffRecord did not come from another project. A sample of the broker list did. Unsubscribe and removal addresses that appear in [digisamroc/eraser](https://github.com/digisamroc/eraser) `data/brokers.yaml` are included. The name-search pages and the rest of the removal pages come from [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`. That repository is MIT-licensed. Its sources keep their own terms: PersProtect is CC BY 4.0, The Markup / CalMatters data is Apache 2.0, and the California Privacy Protection Agency broker registry keeps its own terms. Thank you to digisamroc and to cvs0 for publishing the lists.

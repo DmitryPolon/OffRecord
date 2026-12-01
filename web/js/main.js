@@ -998,7 +998,7 @@ async function viewBrokers() {
   });
   main.replaceChildren(
     el("h1", {}, "Brokers"),
-    el("p", { class: "lede" }, "Name-search pages come from the v4 broker file. Removal and unsubscribe addresses from that file and from digisamroc/eraser are kept on this computer. Add a broker if someone you care about is missing."),
+    el("p", { class: "lede" }, "Name-search pages and removal addresses are kept on this computer. Add a broker if someone you care about is missing."),
     el("div", { class: "panel" }, el("h2", {}, "Add one"), form),
     el("div", { class: "searchbar" }, query, kind),
     el("div", { class: "panel" }, list),

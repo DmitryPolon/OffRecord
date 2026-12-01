@@ -25,7 +25,7 @@ public static class OffRecordHost
         var imported = new BrokerCatalogImporter(database).ImportCurrent();
         if (imported > 0)
         {
-            Console.WriteLine($"Imported {imported} brokers. Name searches come from the v4 broker file. Removal and unsubscribe addresses from that file and from digisamroc/eraser are kept.");
+            Console.WriteLine($"Imported {imported} brokers.");
         }
 
         builder.Services.AddSingleton<IOffRecordDatabase>(database);
