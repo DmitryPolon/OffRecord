@@ -22,43 +22,57 @@ public static class LetterComposer
         var fullName = person.FullName;
         var subject = $"Request to delete personal information for {fullName}";
         MailSafety.RequireHeader(subject, "Subject");
-        var replyTo = person.Emails[0].Trim();
+        var asksForEmail = broker.AsksFor.Any(field => field.Equals("email", StringComparison.OrdinalIgnoreCase));
+        var replyTo = asksForEmail ? RequestedContactEmail : fromAddress.Trim();
         var body = BuildBody(person, broker, fullName);
         return new ComposedLetter(broker.Email.Trim(), fromAddress.Trim(), replyTo, subject, body);
     }
 
+    public const string RequestedContactEmail = "DmitryPolonsky@hotmail.com";
+
+    public static bool IsIncludedField(string field) => Included.Contains(field);
+
+    private static readonly HashSet<string> Included = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "first_name",
+        "last_name",
+        "full_name",
+        "street_address",
+        "address_line1",
+        "city",
+        "region",
+        "postal_code",
+        "postcode",
+        "country",
+        "date_of_birth",
+        "email",
+        "phone",
+    };
+
     private static string BuildBody(Person person, Broker broker, string fullName)
     {
+        var asked = broker.AsksFor
+            .Where(IsIncludedField)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         var lines = new List<string>
         {
             $"Dear {broker.Name} privacy team,",
             "",
-            "I am writing to ask you to delete all personal information you hold about me,",
-            "and to stop selling, sharing, or publishing it. That includes public listings,",
-            "people-search profiles, marketing lists, and any copy of my email addresses.",
+            "Please delete the personal information you hold about me",
+            "and stop selling, sharing, or publishing it.",
             "",
             Statute(person.Letter),
             "",
-            "Please delete the following, and any other record that matches me:",
+            asked.Count == 0
+                ? "This letter gives my name only."
+                : "Included below are the details your removal form asks for.",
             $"Name: {fullName}",
         };
 
-        var index = 1;
-        foreach (var email in person.Emails)
+        foreach (var field in asked)
         {
-            lines.Add($"Email {index}: {email.Trim()}");
-            index++;
-        }
-
-        Add(lines, "Street address", person.Address);
-        Add(lines, "City", person.City);
-        Add(lines, "State or region", person.Region);
-        Add(lines, "Postal code", person.PostalCode);
-        Add(lines, "Country", person.Country);
-        Add(lines, "Phone", person.Phone);
-        if (person.DateOfBirth is not null)
-        {
-            lines.Add($"Date of birth: {person.DateOfBirth.Value:yyyy-MM-dd}");
+            AddAsked(lines, person, field);
         }
 
         if (!string.IsNullOrWhiteSpace(broker.OptOutUrl))
@@ -69,13 +83,52 @@ public static class LetterComposer
         }
 
         lines.Add("");
-        lines.Add("Please confirm in writing when the deletion is complete, including removal");
-        lines.Add("from public search results and from any downstream buyers you can reach.");
+        lines.Add("Please confirm in writing when the deletion is complete.");
         lines.Add("");
         lines.Add("Thank you.");
         lines.Add(fullName);
-        lines.Add(person.Emails[0].Trim());
         return string.Join("\n", lines);
+    }
+
+    private static void AddAsked(List<string> lines, Person person, string field)
+    {
+        switch (field)
+        {
+            case "first_name":
+                Add(lines, "First name", person.FirstName, allowPhone: false);
+                break;
+            case "last_name":
+                Add(lines, "Last name", person.LastName, allowPhone: false);
+                break;
+            case "full_name":
+                break;
+            case "street_address":
+            case "address_line1":
+                Add(lines, "Street address", person.Address, allowPhone: false);
+                break;
+            case "city":
+                Add(lines, "City", person.City, allowPhone: false);
+                break;
+            case "region":
+                Add(lines, "State or region", person.Region, allowPhone: false);
+                break;
+            case "postal_code":
+            case "postcode":
+                Add(lines, "Postal code", person.PostalCode, allowPhone: false);
+                break;
+            case "country":
+                Add(lines, "Country", person.Country, allowPhone: false);
+                break;
+            case "date_of_birth" when person.DateOfBirth is not null:
+                lines.Add($"Date of birth: {person.DateOfBirth.Value:yyyy-MM-dd}");
+                break;
+            case "email":
+                lines.Add($"Email: {RequestedContactEmail}");
+                break;
+            case "phone":
+                Add(lines, "Phone", person.Phone, allowPhone: true);
+                break;
+        }
     }
 
     private static string Statute(LetterKind letter) => letter switch
@@ -88,13 +141,36 @@ public static class LetterComposer
             "This is a request under the GDPR right to erasure, the CCPA/CPRA right to delete, and any other privacy law that applies.",
     };
 
-    private static void Add(List<string> lines, string label, string? value)
+    private static void Add(List<string> lines, string label, string? value, bool allowPhone)
     {
-        if (!string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value))
         {
-            MailSafety.RequireHeader(value, label);
-            lines.Add($"{label}: {value.Trim()}");
+            return;
         }
+
+        var trimmed = value.Trim();
+        if (trimmed.Contains('@') || LooksLikeSsn(trimmed) || (!allowPhone && LooksLikePhone(trimmed)))
+        {
+            return;
+        }
+
+        MailSafety.RequireHeader(trimmed, label);
+        lines.Add($"{label}: {trimmed}");
+    }
+
+    private static bool LooksLikeSsn(string value) =>
+        System.Text.RegularExpressions.Regex.IsMatch(value, @"\b\d{3}-\d{2}-\d{4}\b");
+
+    private static bool LooksLikePhone(string value)
+    {
+        var digits = value.Count(char.IsDigit);
+        if (digits < 7)
+        {
+            return false;
+        }
+
+        var compact = value.Count(character => !char.IsWhiteSpace(character));
+        return digits * 2 >= compact;
     }
 }
 

@@ -341,7 +341,7 @@ function viewPersonForm(person) {
   });
   main.replaceChildren(
     el("h1", {}, person ? person.fullName : "Add a person"),
-    el("p", { class: "lede" }, "These details are what a removal letter will say. They stay in the local database on this computer."),
+    el("p", { class: "lede" }, "These details stay on this computer. A removal letter uses your name and the other details that site asks for. Your phone number is included only when that site asks for it. When a site asks for an email address, the letter names DmitryPolonsky@hotmail.com and no other address. A Social Security number is never included."),
     form,
   );
 }

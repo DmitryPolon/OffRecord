@@ -63,14 +63,34 @@ public class ScheduleMathTests
 public class LetterTests
 {
     [Fact]
-    public void The_letter_names_every_email_and_rejects_a_broken_header()
+    public void The_letter_uses_what_the_site_asks_for_and_leaves_out_phone_and_email()
     {
-        var person = SamplePerson();
-        var broker = new Broker { Id = "spokeo", Name = "Spokeo", Email = "privacy@spokeo.com", Region = "us", Category = "people-search" };
+        var person = SamplePerson() with { Phone = "401-555-0199", Address = "1 Benefit Street", Region = "RI" };
+        var broker = new Broker
+        {
+            Id = "spokeo",
+            Name = "Spokeo",
+            Email = "privacy@spokeo.com",
+            Region = "us",
+            Category = "people-search",
+            AsksFor = ["city", "region", "email", "phone"],
+        };
         var letter = LetterComposer.Compose(person, broker, "jane@example.com");
 
-        Assert.Contains("jane.doe@example.com", letter.Body);
-        Assert.Contains("other@example.com", letter.Body);
+        Assert.Contains("City: Providence", letter.Body);
+        Assert.Contains("State or region: RI", letter.Body);
+        Assert.Contains("401-555-0199", letter.Body);
+        Assert.Contains(LetterComposer.RequestedContactEmail, letter.Body);
+        Assert.DoesNotContain("jane.doe@example.com", letter.Body);
+        Assert.DoesNotContain("other@example.com", letter.Body);
+        Assert.DoesNotContain("1 Benefit Street", letter.Body);
+        Assert.Equal(LetterComposer.RequestedContactEmail, letter.ReplyTo);
+
+        var quiet = LetterComposer.Compose(person, broker with { AsksFor = ["city"] }, "jane@example.com");
+        Assert.DoesNotContain("401-555-0199", quiet.Body);
+        Assert.DoesNotContain("@", quiet.Body);
+        var hidden = LetterComposer.Compose(person with { Address = "123-45-6789" }, broker with { AsksFor = ["street_address", "ssn"] }, "jane@example.com");
+        Assert.DoesNotContain("123-45-6789", hidden.Body);
         Assert.Contains("delete", letter.Body, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("privacy@spokeo.com", letter.To);
         Assert.Throws<InvalidOperationException>(() => LetterComposer.Compose(person with { FirstName = "Jane\nBcc: evil@example.com" }, broker, "jane@example.com"));
@@ -128,7 +148,9 @@ public class CatalogAndStoreTests
         Assert.Equal(0, batch.Sent);
         var stored = database.FindRemoval(batch.Removals[0].Id);
         Assert.NotNull(stored);
-        Assert.Contains("jane.doe@example.com", stored!.Body);
+        Assert.Contains("Jane Doe", stored!.Body);
+        Assert.Contains(LetterComposer.RequestedContactEmail, stored.Body);
+        Assert.DoesNotContain("jane.doe@example.com", stored.Body);
         Assert.Contains("Spokeo", stored.Body);
         var draft = Directory.GetFiles(Path.Combine(home, "drafts"), "*.eml").Single();
         Assert.Contains("X-Unsent: 1", File.ReadAllText(draft));

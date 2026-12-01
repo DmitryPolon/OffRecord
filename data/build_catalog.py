@@ -153,6 +153,60 @@ def region_of(broker: dict) -> str:
     return country[:16]
 
 
+ASKS = {
+    "first_name",
+    "last_name",
+    "full_name",
+    "street_address",
+    "address_line1",
+    "city",
+    "region",
+    "postal_code",
+    "postcode",
+    "country",
+    "date_of_birth",
+    "email",
+    "phone",
+}
+SENSITIVE = {"email", "phone"}
+DOB = {"subject_dob_day", "subject_dob_month", "subject_dob_year", "day", "month", "year"}
+
+
+def blocked(name: str) -> bool:
+    token = name.lower().replace("-", "_")
+    return "ssn" in token or "social_security" in token
+
+
+def asks_for(broker: dict) -> list[str]:
+    auto = broker.get("automation") or {}
+    required = [item for item in (auto.get("removal_required") or []) if isinstance(item, str)]
+    fields = (broker.get("removal") or {}).get("form_fields") or []
+    chosen = required
+    if not chosen:
+        chosen = [
+            field.get("canonical")
+            for field in fields
+            if isinstance(field, dict) and field.get("required") is True and field.get("canonical")
+        ]
+    marked = bool(chosen)
+    if not chosen:
+        chosen = [
+            field.get("canonical")
+            for field in fields
+            if isinstance(field, dict) and field.get("canonical") in ASKS and field.get("canonical") not in SENSITIVE
+        ]
+    kept = []
+    for name in chosen:
+        if not isinstance(name, str) or blocked(name):
+            continue
+        if name in SENSITIVE and not marked:
+            continue
+        mapped = "date_of_birth" if name in DOB else name
+        if mapped in ASKS and mapped not in kept:
+            kept.append(mapped)
+    return kept
+
+
 def row_from_v4(broker: dict) -> dict | None:
     email = usable_email(broker)
     opt_out = http_url((broker.get("removal") or {}).get("url"))
@@ -170,6 +224,7 @@ def row_from_v4(broker: dict) -> dict | None:
         "searchUrl": search_template(broker),
         "region": region_of(broker),
         "category": category_of(broker.get("category") or ""),
+        "asksFor": asks_for(broker),
     }
 
 
@@ -243,6 +298,7 @@ def main() -> None:
             "searchUrl": "",
             "region": (raw.get("region") or "us").lower(),
             "category": (raw.get("category") or "other").lower(),
+            "asksFor": [],
         }
         catalog.append(row)
         by_id[ident] = row
@@ -252,7 +308,7 @@ def main() -> None:
     if "411-ca" in by_id:
         by_id["411-ca"]["website"] = "https://www.canada411.ca/"
     payload = {
-        "id": "cvs0-v4-2026-11-23+eraser+411ca-site",
+        "id": "cvs0-v4-2026-11-23+eraser+411ca-site+asks-mail",
         "source": "https://github.com/cvs0/data-brokers-list/blob/main/data/v4/brokers.json checked 2026-11-23, plus removal and unsubscribe addresses from https://github.com/digisamroc/eraser/blob/main/data/brokers.yaml",
         "brokers": catalog,
     }
