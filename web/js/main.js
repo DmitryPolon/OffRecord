@@ -81,10 +81,10 @@ function manualMarks(brokerId, finding, actions) {
       body: JSON.stringify({ hidden: true }),
     }).then(actions.onHidden).catch((error) => main.prepend(banner(error.message, "error")));
   });
-  return el("div", { class: "row" },
+  return el("div", { class: "marks" },
     el("label", { class: "check" }, listed, "Manual: listed"),
     el("label", { class: "check" }, notListed, "Manual: not listed"),
-    el("label", { class: "check" }, removal, "Requested to remove"),
+    el("label", { class: "check" }, removal, "Requested removal"),
     el("label", { class: "check" }, hide, "Do not show again"));
 }
 
@@ -262,13 +262,37 @@ async function viewPerson(id) {
 
   const rows = file.brokers.length
     ? el("table", {},
-        el("thead", {}, el("tr", {}, el("th", {}, "Broker"), el("th", {}, "Reports"), el("th", {}, "Last letter"))),
-        el("tbody", {}, file.brokers.map((row) => el("tr", {},
-          el("td", {}, el("strong", {}, row.broker.name), el("div", { class: "tiny" }, row.broker.category)),
-          el("td", {}, row.results.map((result) => el("div", {}, `${day(result.searchedAt)} `, statusPill(result.result)))),
-          el("td", {}, row.lastRemoval
-            ? el("a", { href: `#/removals/${row.lastRemoval.id}` }, `${when(row.lastRemoval.createdAt)} · ${row.lastRemoval.status === "sent" ? "sent" : row.lastRemoval.status === "saved_to_outbox" ? "outbox" : "failed"}`)
-            : "No letter yet")))))
+        el("thead", {}, el("tr", {}, el("th", {}, "Broker"), el("th", {}, "Reports"), el("th", {}, "Requested removal"), el("th", {}, "Last letter"))),
+        el("tbody", {}, file.brokers.map((row) => {
+          const latest = row.results[row.results.length - 1];
+          const box = el("input", { type: "checkbox" });
+          const locked = row.lastRemoval && row.lastRemoval.status !== "requested";
+          box.checked = !!row.lastRemoval;
+          box.disabled = locked || !latest;
+          box.addEventListener("change", () => {
+            api(`/api/reports/${latest.reportId}/findings/${encodeURIComponent(row.broker.id)}/removal`, {
+              method: "PUT",
+              body: JSON.stringify({ requested: box.checked }),
+            }).then(() => viewPerson(id)).catch((error) => {
+              box.checked = !box.checked;
+              main.prepend(banner(error.message, "error"));
+            });
+          });
+          const letterStatus = row.lastRemoval?.status === "sent"
+            ? "sent"
+            : row.lastRemoval?.status === "saved_to_outbox"
+              ? "outbox"
+              : row.lastRemoval?.status === "requested"
+                ? "requested removal"
+                : "failed";
+          return el("tr", {},
+            el("td", {}, el("strong", {}, row.broker.name), el("div", { class: "tiny" }, row.broker.category)),
+            el("td", {}, row.results.map((result) => el("div", {}, `${day(result.searchedAt)} `, statusPill(result.result)))),
+            el("td", {}, el("label", { class: "check" }, box, "Requested removal")),
+            el("td", {}, row.lastRemoval
+              ? el("a", { href: `#/removals/${row.lastRemoval.id}` }, `${when(row.lastRemoval.createdAt)} · ${letterStatus}`)
+              : "No letter yet"));
+        })))
     : el("p", {}, "No report yet. Run a report to check the people-search sites.");
 
   main.replaceChildren(

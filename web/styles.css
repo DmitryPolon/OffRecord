@@ -104,7 +104,8 @@ th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; vertical-align:
 }
 .searchbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .searchbar input, .searchbar select { min-width: 180px; }
-.broker-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.broker-row { display: grid; grid-template-columns: 1fr; gap: 8px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.marks { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 6px; }
 .tiny { font-family: "Segoe UI", sans-serif; font-size: 12px; color: var(--muted); }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 
