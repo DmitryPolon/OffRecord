@@ -1,3 +1,4 @@
+using System.Net;
 using OffRecord.Application;
 using OffRecord.Domain;
 using OffRecord.Infrastructure;
@@ -100,7 +101,7 @@ public class CatalogAndStoreTests
         var protector = new FileSecretProtector(home);
         var clock = new TestClock(new DateOnly(2026, 5, 4));
         var people = new PeopleService(database);
-        var reports = new ReportService(database, clock);
+        var reports = new ReportService(database, clock, new ScriptedProbe());
         var dispatcher = new RemovalDispatcher(database, protector);
         var removals = new RemovalService(database, dispatcher) { Gap = TimeSpan.Zero };
         var schedules = new ScheduleService(database, clock, reports, removals);
@@ -162,6 +163,86 @@ public class BoundaryTests
         }
 
         return directory?.FullName ?? throw new InvalidOperationException("Solution folder was not found.");
+    }
+}
+
+public class ListingTests
+{
+    [Fact]
+    public void A_name_search_uses_the_name_and_not_the_email()
+    {
+        var person = new Person
+        {
+            Id = Guid.NewGuid(),
+            FirstName = "Jane",
+            LastName = "Doe",
+            Emails = ["jane.doe@example.com"],
+        };
+        var spokeo = new Broker
+        {
+            Id = "spokeo",
+            Name = "Spokeo",
+            Email = "privacy@spokeo.com",
+            Region = "us",
+            Category = "people-search",
+        };
+        var marketing = spokeo with { Id = "acme-mail", Name = "Acme", Category = "marketing" };
+
+        var url = BrokerLookup.SearchUrl(spokeo, person);
+        Assert.Equal("https://www.spokeo.com/Jane-Doe", url);
+        Assert.DoesNotContain("example.com", url);
+        Assert.Null(BrokerLookup.SearchUrl(marketing, person));
+    }
+
+    [Fact]
+    public void A_search_page_is_read_as_listed_or_not()
+    {
+        Assert.Equal(FindingResult.NotListed, ListingPage.Read(200, "<p>We could not find any records for that name.</p>").Result);
+        Assert.Equal(FindingResult.Listed, ListingPage.Read(200, "<p>Jane Doe, 40 years old. View full profile.</p>").Result);
+        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(200, "<p>Just a moment while we confirm you are human.</p>").Result);
+        Assert.Equal(FindingResult.NotChecked, ListingPage.Read(403, "denied").Result);
+    }
+
+    [Fact]
+    public async Task A_redirect_off_the_broker_site_is_not_followed()
+    {
+        var handler = new RedirectHandler();
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+        var probe = new HttpBrokerListingProbe(client);
+        var person = new Person { Id = Guid.NewGuid(), FirstName = "Jane", LastName = "Doe", Emails = ["jane.doe@example.com"] };
+        var broker = new Broker { Id = "spokeo", Name = "Spokeo", Email = "privacy@spokeo.com", Region = "us", Category = "people-search" };
+
+        var check = await probe.CheckAsync(person, broker, CancellationToken.None);
+
+        Assert.Equal(FindingResult.NotChecked, check.Result);
+        Assert.Equal("https://www.spokeo.com/Jane-Doe", handler.Requested.Single().ToString());
+    }
+
+    private sealed class RedirectHandler : HttpMessageHandler
+    {
+        public List<Uri> Requested { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requested.Add(request.RequestUri!);
+            var response = new HttpResponseMessage(HttpStatusCode.Redirect);
+            response.Headers.Location = new Uri("http://127.0.0.1/secret");
+            return Task.FromResult(response);
+        }
+    }
+}
+
+file sealed class ScriptedProbe : IBrokerListingProbe
+{
+    public Task<ListingCheck> CheckAsync(Person person, Broker broker, CancellationToken cancellationToken)
+    {
+        var result = broker.Id switch
+        {
+            "spokeo" => FindingResult.Listed,
+            "whitepages" => FindingResult.NotListed,
+            _ => FindingResult.NotChecked,
+        };
+        return Task.FromResult(new ListingCheck(result, "Checked by the test.", null));
     }
 }
 

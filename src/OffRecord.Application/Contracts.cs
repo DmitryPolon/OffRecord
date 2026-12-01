@@ -66,6 +66,7 @@ public interface IOffRecordDatabase
     IReadOnlyList<ScheduleRow> ListSchedules();
 
     void SaveReport(SearchReport report);
+    void UpdateFinding(Guid reportId, string brokerId, FindingResult result, string detail);
     SearchReport? FindReport(Guid id);
     IReadOnlyList<SearchReport> ListReports(Guid personId);
     SearchReport? LatestReport(Guid personId);

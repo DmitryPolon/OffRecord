@@ -168,7 +168,7 @@ public sealed class BrokerService(IOffRecordDatabase database)
     }
 }
 
-public sealed class ReportService(IOffRecordDatabase database, IClock clock)
+public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBrokerListingProbe probe)
 {
     public SearchReport FileManual(Guid personId, IReadOnlyList<FindingInput> findings)
     {
@@ -186,23 +186,59 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock)
         return report;
     }
 
-    public SearchReport FileScheduled(Guid personId, DateOnly slot)
+    public Task<SearchReport> CheckAsync(Guid personId, CancellationToken cancellationToken) =>
+        CheckAsync(personId, ReportTrigger.Manual, null, cancellationToken);
+
+    public async Task<SearchReport> CheckAsync(Guid personId, ReportTrigger trigger, DateOnly? slot, CancellationToken cancellationToken)
     {
-        var previous = database.LatestReport(personId);
-        var findings = previous?.Findings
-            .Where(finding => finding.Result != FindingResult.NotChecked)
-            .ToList() ?? [];
+        var person = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
+        var brokers = database.ListBrokers();
+        var findings = new SearchFinding[brokers.Count];
+        await Parallel.ForEachAsync(
+            brokers.Select((broker, index) => (broker, index)),
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken },
+            async (item, token) =>
+            {
+                var check = await probe.CheckAsync(person, item.broker, token);
+                findings[item.index] = new SearchFinding
+                {
+                    BrokerId = item.broker.Id,
+                    Result = check.Result,
+                    Detail = check.Detail,
+                    CheckedUrl = check.CheckedUrl,
+                };
+            });
+
         var report = new SearchReport
         {
             Id = Guid.NewGuid(),
             PersonId = personId,
             SearchedAt = clock.UtcNow,
             SlotDate = slot,
-            Trigger = ReportTrigger.Scheduled,
+            Trigger = trigger,
             Findings = findings,
         };
         database.SaveReport(report);
         return report;
+    }
+
+    public SearchReport Correct(Guid reportId, string brokerId, string result)
+    {
+        var report = Get(reportId);
+        var parsed = Parsing.Finding(result);
+        if (parsed == FindingResult.NotChecked)
+        {
+            throw new AppException("Choose listed or not listed.");
+        }
+
+        var id = brokerId.Trim();
+        if (report.Findings.All(finding => !finding.BrokerId.Equals(id, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new AppException("That broker is not on this report.", 404);
+        }
+
+        database.UpdateFinding(reportId, id, parsed, "You corrected this result.");
+        return Get(reportId);
     }
 
     public SearchReport Get(Guid id) => database.FindReport(id) ?? throw new AppException("That report is not on file.", 404);
@@ -433,7 +469,7 @@ public sealed class ScheduleService(IOffRecordDatabase database, IClock clock, R
                 continue;
             }
 
-            var report = reports.FileScheduled(row.Person.Id, due.Value);
+            var report = await reports.CheckAsync(row.Person.Id, ReportTrigger.Scheduled, due.Value, cancellationToken);
             var settings = database.GetMailSettings();
             if (settings.Armed && settings.Delivery == DeliveryMode.Smtp && report.Listed.Any())
             {

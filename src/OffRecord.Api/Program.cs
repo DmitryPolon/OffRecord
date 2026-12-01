@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.FileProviders;
@@ -35,6 +36,19 @@ public static class OffRecordHost
         builder.Services.AddSingleton<IOffRecordDatabase>(database);
         builder.Services.AddSingleton<ISecretProtector>(_ => new FileSecretProtector(home));
         builder.Services.AddSingleton<IClock, SystemClock>();
+        builder.Services.AddSingleton<IBrokerListingProbe>(_ =>
+        {
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                AutomaticDecompression = DecompressionMethods.All,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            };
+            var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml");
+            return new HttpBrokerListingProbe(client);
+        });
         builder.Services.AddSingleton<IRemovalDispatcher, RemovalDispatcher>();
         builder.Services.AddSingleton<PeopleService>();
         builder.Services.AddSingleton<BrokerService>();

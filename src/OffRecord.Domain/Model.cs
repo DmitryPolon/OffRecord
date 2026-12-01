@@ -83,6 +83,8 @@ public sealed record SearchFinding
 {
     public required string BrokerId { get; init; }
     public required FindingResult Result { get; init; }
+    public string? Detail { get; init; }
+    public string? CheckedUrl { get; init; }
 }
 
 public sealed record SearchReport

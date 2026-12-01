@@ -8,19 +8,19 @@ You do not need to install or run the Go version to use this.
 
 ## What a report is
 
-A report is a date plus the brokers you marked. **Listed** means you saw this person on that broker. **Not listed** means you checked and did not. OffRecord does not type a name into a broker's website. Those sites do not offer a private lookup, and submitting a name there hands them the data again.
+A report is a date plus one result for every broker. For each people-search broker that publishes a name page, the service requests that page with the person's first and last name and records **listed**, **not listed**, or **not checked**. Email, phone, street address, and date of birth are not sent. Marketing entries in the catalog have an opt-out address and no public listing page, so they stay not checked. If a line is wrong, correct it on the report before recording a letter.
 
 When you record a removal request, the database stores the broker, the time, and the full letter: who it was to, the subject, and the body. A later report sits beside that letter, so you can see whether the broker was still listing the person.
 
 ## Re-runs
 
-You run the first report yourself. After that, each person has a schedule:
+You run the first check yourself. After that, each person has a schedule:
 
 - **Re-run automatically**, on or off.
 - **Start date**, the first day a re-run is allowed.
 - **Interval**: weekly, every 2 weeks, twice a month (every 15 days), monthly, or every 3 months.
 
-A re-run files a new report and carries forward the last marks. It sends email only when sending is armed and delivery is SMTP. If a re-run for that date already finished, opening the app again does not send it twice.
+A re-run checks the people-search pages again and files a new report. It sends email only when sending is armed and delivery is SMTP. If a re-run for that date already finished, opening the app again does not send it twice.
 
 The schedule is part of the service, not the screen. The Windows shell and a later JavaScript app on Azure call the same HTTP API.
 

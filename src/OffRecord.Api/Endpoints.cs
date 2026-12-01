@@ -58,6 +58,10 @@ public static class ApiEndpoints
             Results.Ok(reports.List(id).Select(ReportJson)));
         api.MapPost("/people/{id:guid}/reports", (Guid id, ReportBody body, ReportService reports) =>
             Results.Ok(ReportJson(reports.FileManual(id, (body.Findings ?? []).Select(finding => new FindingInput(finding.BrokerId ?? "", finding.Result ?? "")).ToList()))));
+        api.MapPost("/people/{id:guid}/reports/check", async (Guid id, ReportService reports, CancellationToken cancellationToken) =>
+            Results.Ok(ReportJson(await reports.CheckAsync(id, cancellationToken))));
+        api.MapPut("/reports/{id:guid}/findings/{brokerId}", (Guid id, string brokerId, FindingBody body, ReportService reports) =>
+            Results.Ok(ReportJson(reports.Correct(id, brokerId, body.Result ?? ""))));
         api.MapGet("/reports/{id:guid}", (Guid id, ReportService reports) => Results.Ok(ReportJson(reports.Get(id))));
         api.MapPost("/reports/{id:guid}/preview", (Guid id, RemovalService removals) =>
             Results.Ok(removals.Preview(id)));
@@ -183,10 +187,13 @@ public static class ApiEndpoints
         trigger = Parsing.ReportTriggerName(report.Trigger),
         listed = report.Findings.Count(finding => finding.Result == FindingResult.Listed),
         notListed = report.Findings.Count(finding => finding.Result == FindingResult.NotListed),
+        notChecked = report.Findings.Count(finding => finding.Result == FindingResult.NotChecked),
         findings = report.Findings.Select(finding => new
         {
             finding.BrokerId,
             result = Parsing.FindingName(finding.Result),
+            finding.Detail,
+            finding.CheckedUrl,
         }),
     };
 

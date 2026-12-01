@@ -49,6 +49,7 @@ function statusPill(status) {
     failed: ["Failed", "listed"],
     listed: ["Listed", "listed"],
     not_listed: ["Not listed", "clear"],
+    not_checked: ["Not checked", "idle"],
     frozen: ["Frozen", "clear"],
     checked: ["Checked", "warn"],
     not_yet: ["Not yet", "idle"],
@@ -105,12 +106,12 @@ async function viewDesk() {
         el("a", { class: "btn", href: `#/people/${person.id}` }, "Open file"))))
     : el("div", { class: "panel" },
         el("h2", {}, "No one is on file yet"),
-        el("p", {}, "Add each person whose listings you want to track. A report is the dated list of brokers you have actually seen them on."),
+        el("p", {}, "Add a person, then run a report. The service checks each people-search site and records who lists that name."),
         el("a", { class: "btn", href: "#/people/new" }, "Add a person"));
 
   main.replaceChildren(
     el("h1", {}, "Desk"),
-    el("p", { class: "lede" }, "Run a report when you have checked the brokers. Turn on a re-run if you want that report filed again on a date you choose. Letters stay in the file, so you can see whether a later report still lists the person."),
+    el("p", { class: "lede" }, "A report asks each people-search site whether this person is listed. The check runs in the service. The page shows the answer. A later re-run checks again, and the letters stay on file."),
     desk.armed
       ? banner("Sending is armed. A re-run will email brokers that are still marked listed.")
       : banner(`Sending is off. Removal requests are recorded ${desk.delivery === "outbox" ? "in the local outbox" : "only after you arm SMTP"}.`),
@@ -222,16 +223,16 @@ async function viewPerson(id) {
           el("td", {}, row.lastRemoval
             ? el("a", { href: `#/removals/${row.lastRemoval.id}` }, `${when(row.lastRemoval.createdAt)} · ${row.lastRemoval.status === "sent" ? "sent" : row.lastRemoval.status === "saved_to_outbox" ? "outbox" : "failed"}`)
             : "No letter yet")))))
-    : el("p", {}, "No broker has been marked yet. Run a report after you check their sites.");
+    : el("p", {}, "No report yet. Run a report to check the people-search sites.");
 
   main.replaceChildren(
     el("h1", {}, person.fullName),
     el("p", { class: "lede" }, person.emails.join(" · ")),
     el("div", { class: "row" },
-      el("a", { class: "btn", href: `#/people/${id}/report` }, "Run a report"),
+      el("a", { class: "btn", href: `#/people/${id}/report` }, "Check who has them listed"),
       el("a", { class: "btn secondary", href: `#/people/${id}` , onclick: (event) => { event.preventDefault(); viewPersonForm(person); } }, "Edit details")),
     el("h2", {}, "Re-run"),
-    el("p", { class: "meta" }, "You run the first report yourself. A re-run files a new dated report from the last marks. It emails brokers only when sending is armed."),
+    el("p", { class: "meta" }, "The first check runs when you ask for it. A re-run checks the same sites again and emails a broker only when sending is armed."),
     el("div", { class: "panel" }, scheduleForm),
     el("h2", {}, "Are they still listed?"),
     rows,
@@ -298,56 +299,26 @@ function privacyBlock(person, privacy) {
 }
 
 async function viewNewReport(personId) {
-  const [person, brokers] = await Promise.all([
-    api(`/api/people/${personId}`),
-    api("/api/brokers"),
-  ]);
-  const marks = new Map();
-  const list = el("div");
-  const summary = el("p", { class: "meta" }, "No brokers marked listed yet.");
-  const query = el("input", { type: "search", placeholder: "Search brokers" });
-  const category = el("select", {}, el("option", { value: "" }, "All categories"));
-  [...new Set(brokers.map((broker) => broker.category))].sort().forEach((item) => category.append(el("option", { value: item }, item)));
-
-  function paint() {
-    const needle = query.value.trim().toLowerCase();
-    const chosen = category.value;
-    const matched = brokers.filter((broker) => {
-      const hay = `${broker.name} ${broker.email} ${broker.category}`.toLowerCase();
-      return (!needle || hay.includes(needle)) && (!chosen || broker.category === chosen);
-    });
-    const visible = matched.slice(0, 80);
-    summary.textContent = `${[...marks.values()].filter((value) => value === "listed").length} marked listed. Showing ${visible.length} of ${matched.length}.`;
-    list.replaceChildren(...visible.map((broker) => {
-      const mark = marks.get(broker.id);
-      return el("div", { class: "broker-row" },
-        el("div", {},
-          el("strong", {}, broker.name),
-          mark ? statusPill(mark) : null,
-          el("div", { class: "tiny" }, `${broker.category} · ${broker.region} · ${broker.email}`),
-          broker.optOutUrl ? el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Open their opt-out page") : null),
-        el("div", { class: "row" },
-          el("button", { class: mark === "listed" ? "btn" : "btn secondary", type: "button", onclick: () => { marks.set(broker.id, "listed"); paint(); } }, "Listed"),
-          el("button", { class: mark === "not_listed" ? "btn" : "btn secondary", type: "button", onclick: () => { marks.set(broker.id, "not_listed"); paint(); } }, "Not listed")));
-    }));
-  }
-  query.addEventListener("input", paint);
-  category.addEventListener("change", paint);
-  paint();
-
-  async function save() {
-    const findings = [...marks.entries()].map(([brokerId, result]) => ({ brokerId, result }));
-    const report = await api(`/api/people/${personId}/reports`, { method: "POST", body: JSON.stringify({ findings }) });
-    location.hash = `#/reports/${report.id}`;
-  }
-
+  const person = await api(`/api/people/${personId}`);
+  const note = el("p", { class: "meta" }, "Only the first and last name are placed in each site's search address. Email, phone, and street address stay on this computer.");
+  const button = el("button", { class: "btn", type: "button" }, "Check the people-search sites");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    note.textContent = "Checking each people-search site. This can take a minute.";
+    try {
+      const report = await api(`/api/people/${personId}/reports/check`, { method: "POST" });
+      location.hash = `#/reports/${report.id}`;
+    } catch (error) {
+      button.disabled = false;
+      note.replaceWith(banner(error.message, "error"));
+    }
+  });
   main.replaceChildren(
-    el("h1", {}, `Report for ${person.fullName}`),
-    el("p", { class: "lede" }, "Mark a broker as listed only after you have seen this person there. Saving writes today's date and that list into the local database. OffRecord does not type the name into the broker's site."),
-    el("div", { class: "searchbar" }, query, category),
-    summary,
-    el("div", { class: "row" }, el("button", { class: "btn", type: "button", onclick: () => save().catch((error) => main.prepend(banner(error.message, "error"))) }, "Save this report")),
-    el("div", { class: "panel" }, list),
+    el("p", { class: "meta" }, el("a", { href: `#/people/${personId}` }, "Back to the file")),
+    el("h1", {}, `Check ${person.fullName}`),
+    el("p", { class: "lede" }, "The service opens each people-search broker's public name page and records whether that page shows this person. Marketing companies in the catalog have an opt-out address and no listing page, so they stay not checked."),
+    el("div", { class: "row" }, button),
+    note,
   );
 }
 
@@ -357,7 +328,32 @@ async function viewReport(id) {
   const byId = new Map(brokers.map((broker) => [broker.id, broker]));
   const removals = await api(`/api/reports/${id}/removals`);
   const listed = report.findings.filter((finding) => finding.result === "listed");
+  const notListed = report.findings.filter((finding) => finding.result === "not_listed");
+  const unanswered = report.findings.filter((finding) => finding.result === "not_checked" && finding.checkedUrl);
+  const skipped = report.findings.filter((finding) => finding.result === "not_checked" && !finding.checkedUrl);
   const previewBox = el("div");
+
+  async function correct(brokerId, result) {
+    await api(`/api/reports/${id}/findings/${encodeURIComponent(brokerId)}`, {
+      method: "PUT",
+      body: JSON.stringify({ result }),
+    });
+    await viewReport(id);
+  }
+
+  function findingRow(finding) {
+    const broker = byId.get(finding.brokerId);
+    return el("div", { class: "broker-row" },
+      el("div", {},
+        el("strong", {}, broker?.name || finding.brokerId),
+        " ",
+        statusPill(finding.result),
+        el("div", { class: "tiny" }, finding.detail || broker?.email || ""),
+        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Page that was checked")) : null),
+      el("div", { class: "row" },
+        el("button", { class: "btn secondary", type: "button", onclick: () => correct(finding.brokerId, "listed").catch((error) => main.prepend(banner(error.message, "error"))) }, "Listed"),
+        el("button", { class: "btn secondary", type: "button", onclick: () => correct(finding.brokerId, "not_listed").catch((error) => main.prepend(banner(error.message, "error"))) }, "Not listed")));
+  }
 
   async function preview() {
     previewBox.replaceChildren(el("p", { class: "meta" }, "Preparing the letters…"));
@@ -379,16 +375,18 @@ async function viewReport(id) {
   main.replaceChildren(
     el("p", { class: "meta" }, el("a", { href: `#/people/${report.personId}` }, "Back to the file")),
     el("h1", {}, when(report.searchedAt)),
-    el("p", { class: "lede" }, `${report.trigger === "scheduled" ? "Scheduled re-run" : "Report you ran"}. ${report.listed} listed, ${report.notListed} not listed.`),
+    el("p", { class: "lede" }, `${report.trigger === "scheduled" ? "Scheduled re-run" : "Report"}. ${report.listed} listed, ${report.notListed} not listed, ${report.notChecked} not checked.`),
     el("div", { class: "row" },
       el("button", { class: "btn secondary", type: "button", onclick: () => preview().catch((error) => previewBox.replaceChildren(banner(error.message, "error"))) }, "Read the letters"),
       el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests")),
     previewBox,
-    el("h2", {}, "Brokers on this report"),
-    el("div", { class: "panel" }, listed.length ? listed.map((finding) => {
-      const broker = byId.get(finding.brokerId);
-      return el("div", { class: "broker-row" }, el("div", {}, broker?.name || finding.brokerId, el("div", { class: "tiny" }, broker?.email || "")));
-    }) : el("p", {}, "Nobody is marked listed, so a removal request would not name a broker.")),
+    el("h2", {}, "Listed"),
+    el("div", { class: "panel" }, listed.length ? listed.map(findingRow) : el("p", {}, "No people-search page showed a record. A removal request would not name a broker.")),
+    el("h2", {}, "Not listed"),
+    el("div", { class: "panel" }, notListed.length ? notListed.map(findingRow) : el("p", {}, "No site reported a clear miss.")),
+    el("h2", {}, "Checked, but no answer"),
+    el("div", { class: "panel" }, unanswered.length ? unanswered.map(findingRow) : el("p", {}, "Every site that has a public name page returned a yes or a no.")),
+    el("p", { class: "meta" }, `${skipped.length} catalog entries have no public listing page, mostly marketing opt-out addresses.`),
     el("h2", {}, "Letters already logged"),
     removals.length
       ? el("ul", {}, removals.map((removal) => el("li", {}, el("a", { href: `#/removals/${removal.id}` }, `${removal.brokerName} · ${removal.status}`))))

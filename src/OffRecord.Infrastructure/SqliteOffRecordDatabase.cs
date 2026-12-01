@@ -64,6 +64,8 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
                 report_id TEXT NOT NULL,
                 broker_id TEXT NOT NULL,
                 result TEXT NOT NULL,
+                detail TEXT,
+                checked_url TEXT,
                 PRIMARY KEY (report_id, broker_id)
             );
             CREATE TABLE IF NOT EXISTS removal_requests (
@@ -100,6 +102,8 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
                 noted_on TEXT NOT NULL
             );
             """);
+        EnsureColumn(connection, "search_findings", "detail", "TEXT");
+        EnsureColumn(connection, "search_findings", "checked_url", "TEXT");
     });
 
     public int CountBrokers() => Locked(connection => ScalarInt(connection, "SELECT COUNT(*) FROM brokers"));
@@ -259,14 +263,37 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         foreach (var finding in report.Findings)
         {
             using var findingCommand = connection.CreateCommand();
-            findingCommand.CommandText = "INSERT INTO search_findings (report_id, broker_id, result) VALUES ($report, $broker, $result)";
+            findingCommand.CommandText = """
+                INSERT INTO search_findings (report_id, broker_id, result, detail, checked_url)
+                VALUES ($report, $broker, $result, $detail, $url)
+                """;
             findingCommand.Parameters.AddWithValue("$report", report.Id.ToString());
             findingCommand.Parameters.AddWithValue("$broker", finding.BrokerId);
             findingCommand.Parameters.AddWithValue("$result", Parsing.FindingName(finding.Result));
+            findingCommand.Parameters.AddWithValue("$detail", (object?)finding.Detail ?? DBNull.Value);
+            findingCommand.Parameters.AddWithValue("$url", (object?)finding.CheckedUrl ?? DBNull.Value);
             findingCommand.ExecuteNonQuery();
         }
 
         transaction.Commit();
+    });
+
+    public void UpdateFinding(Guid reportId, string brokerId, FindingResult result, string detail) => Locked(connection =>
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE search_findings
+            SET result = $result, detail = $detail
+            WHERE report_id = $report AND broker_id = $broker COLLATE NOCASE
+            """;
+        command.Parameters.AddWithValue("$result", Parsing.FindingName(result));
+        command.Parameters.AddWithValue("$detail", detail);
+        command.Parameters.AddWithValue("$report", reportId.ToString());
+        command.Parameters.AddWithValue("$broker", brokerId);
+        if (command.ExecuteNonQuery() == 0)
+        {
+            throw new AppException("That broker is not on this report.", 404);
+        }
     });
 
     public SearchReport? FindReport(Guid id) => Locked(connection =>
@@ -501,7 +528,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
     private static List<SearchFinding> LoadFindings(SqliteConnection connection, Guid reportId)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT broker_id, result FROM search_findings WHERE report_id = $id";
+        command.CommandText = "SELECT broker_id, result, detail, checked_url FROM search_findings WHERE report_id = $id";
         command.Parameters.AddWithValue("$id", reportId.ToString());
         using var reader = command.ExecuteReader();
         var list = new List<SearchFinding>();
@@ -511,10 +538,25 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
             {
                 BrokerId = reader.GetString(0),
                 Result = Parsing.Finding(reader.GetString(1)),
+                Detail = reader.IsDBNull(2) ? null : reader.GetString(2),
+                CheckedUrl = reader.IsDBNull(3) ? null : reader.GetString(3),
             });
         }
 
         return list;
+    }
+
+    private static void EnsureColumn(SqliteConnection connection, string table, string column, string type)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT 1 FROM pragma_table_info('{table}') WHERE name = $name";
+        command.Parameters.AddWithValue("$name", column);
+        if (command.ExecuteScalar() is not null)
+        {
+            return;
+        }
+
+        Execute(connection, $"ALTER TABLE {table} ADD COLUMN {column} {type}");
     }
 
     private static void InsertBroker(SqliteConnection connection, Broker broker)
