@@ -125,6 +125,7 @@ public sealed class CatalogRow
     public string? SearchUrl { get; set; }
     public string? Region { get; set; }
     public string? Category { get; set; }
+    public List<string> AsksFor { get; set; } = [];
 }
 
 public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
@@ -200,6 +201,7 @@ public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
                 SearchUrl = CleanSearchUrl(row.SearchUrl),
                 Region = string.IsNullOrWhiteSpace(row.Region) ? "us" : row.Region.Trim().ToLowerInvariant(),
                 Category = string.IsNullOrWhiteSpace(row.Category) ? "other" : row.Category.Trim().ToLowerInvariant(),
+                AsksFor = (row.AsksFor ?? []).Where(LetterComposer.IsIncludedField).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             });
         }
 

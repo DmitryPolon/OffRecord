@@ -82,6 +82,7 @@ public sealed record Broker
     public required string Region { get; init; }
     public required string Category { get; init; }
     public bool Custom { get; init; }
+    public IReadOnlyList<string> AsksFor { get; init; } = [];
 }
 
 public sealed record SearchFinding

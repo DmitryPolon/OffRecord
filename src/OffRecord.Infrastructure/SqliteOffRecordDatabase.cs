@@ -46,7 +46,8 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
                 search_url TEXT,
                 region TEXT NOT NULL,
                 category TEXT NOT NULL,
-                custom INTEGER NOT NULL
+                custom INTEGER NOT NULL,
+                asks_for TEXT
             );
             CREATE TABLE IF NOT EXISTS schedules (
                 person_id TEXT PRIMARY KEY,
@@ -107,6 +108,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         EnsureColumn(connection, "search_findings", "checked_url", "TEXT");
         EnsureColumn(connection, "search_findings", "removal_requested", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn(connection, "brokers", "search_url", "TEXT");
+        EnsureColumn(connection, "brokers", "asks_for", "TEXT");
     });
 
     public int CountBrokers() => Locked(connection => ScalarInt(connection, "SELECT COUNT(*) FROM brokers"));
@@ -640,8 +642,8 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO brokers (id, name, email, website, opt_out_url, search_url, region, category, custom)
-            VALUES ($id, $name, $email, $website, $opt, $search, $region, $category, $custom)
+            INSERT INTO brokers (id, name, email, website, opt_out_url, search_url, region, category, custom, asks_for)
+            VALUES ($id, $name, $email, $website, $opt, $search, $region, $category, $custom, $asks)
             """;
         command.Parameters.AddWithValue("$id", broker.Id);
         command.Parameters.AddWithValue("$name", broker.Name);
@@ -652,6 +654,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         command.Parameters.AddWithValue("$region", broker.Region);
         command.Parameters.AddWithValue("$category", broker.Category);
         command.Parameters.AddWithValue("$custom", broker.Custom ? 1 : 0);
+        command.Parameters.AddWithValue("$asks", broker.AsksFor.Count == 0 ? DBNull.Value : string.Join(",", broker.AsksFor));
         command.ExecuteNonQuery();
     }
 
@@ -698,7 +701,22 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         Region = reader.GetString(reader.GetOrdinal("region")),
         Category = reader.GetString(reader.GetOrdinal("category")),
         Custom = reader.GetInt32(reader.GetOrdinal("custom")) == 1,
+        AsksFor = ReadAsks(reader),
     };
+
+    private static IReadOnlyList<string> ReadAsks(SqliteDataReader reader)
+    {
+        var raw = ReadString(reader, "asks_for");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(LetterComposer.IsIncludedField)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 
     private static SearchReport ReadReport(SqliteDataReader reader) => new()
     {
