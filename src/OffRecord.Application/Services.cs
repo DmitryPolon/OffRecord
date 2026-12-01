@@ -368,37 +368,41 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
 
     public async Task<RemovalBatch> SendAsync(Guid reportId, bool again, CancellationToken cancellationToken)
     {
-        if (!again && database.ReportHasRemovals(reportId))
-        {
-            throw new AppException("Removal requests for this report are already logged. Run a new report before sending again.");
-        }
-
-        var (person, report, listed) = Load(reportId);
-        if (listed.Count > MaxPerReport)
-        {
-            throw new AppException($"This report has {listed.Count} listed brokers. Mark at most {MaxPerReport} before sending.");
-        }
-
         RequireDeliveryReady();
+        var (person, report, listed) = Load(reportId);
+        var waiting = again ? listed : OpenForRemoval(report, listed);
+        if (!again && waiting.Count == 0 && listed.Count > 0)
+        {
+            throw new AppException("These removals are already marked. Uncheck Requested removal on a broker to send that one again.");
+        }
 
-        var (saved, sent, outbox, failed, gmail) = await DispatchAsync(person, report, listed, cancellationToken);
+        if (waiting.Count > MaxPerReport)
+        {
+            throw new AppException($"This report has {waiting.Count} listed brokers. Mark at most {MaxPerReport} before sending.");
+        }
+
+        var (saved, sent, outbox, failed, gmail) = await DispatchAsync(person, report, waiting, cancellationToken);
         return new RemovalBatch(saved.Count, sent, outbox, failed, saved, gmail);
     }
 
     public async Task<RemovalBatch> SendListedAsync(Guid reportId, CancellationToken cancellationToken)
     {
         RequireDeliveryReady();
-
         var (person, report, listed) = Load(reportId);
-        var done = database.ListRemovals(null, report.Id)
-            .Where(removal => removal.Status != RemovalStatus.Requested)
-            .Select(removal => removal.BrokerId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var ready = listed
-            .Where(broker => !string.IsNullOrWhiteSpace(broker.Email) && !done.Contains(broker.Id))
+        var ready = OpenForRemoval(report, listed)
+            .Where(broker => !string.IsNullOrWhiteSpace(broker.Email))
             .ToList();
         var (saved, sent, outbox, failed, gmail) = await DispatchAsync(person, report, ready, cancellationToken);
         return new RemovalBatch(saved.Count, sent, outbox, failed, saved, gmail);
+    }
+
+    private static List<Broker> OpenForRemoval(SearchReport report, IReadOnlyList<Broker> listed)
+    {
+        var held = report.Findings
+            .Where(finding => finding.RemovalRequested)
+            .Select(finding => finding.BrokerId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return listed.Where(broker => !held.Contains(broker.Id)).ToList();
     }
 
     private void RequireDeliveryReady()
@@ -509,16 +513,17 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             throw new AppException(message);
         }
 
-        database.SetRemovalRequested(report.Id, broker.Id, true);
-
-        var already = database.ListRemovals(null, report.Id)
+        var marked = report.Findings.Any(finding => finding.BrokerId.Equals(broker.Id, StringComparison.OrdinalIgnoreCase) && finding.RemovalRequested);
+        var logged = database.ListRemovals(null, report.Id)
             .Any(removal => removal.BrokerId.Equals(broker.Id, StringComparison.OrdinalIgnoreCase) && removal.Status != RemovalStatus.Requested);
-        if (already)
+        if (marked && logged)
         {
-            var message = "A removal for this broker is already logged.";
+            var message = "A removal for this broker is already logged. Uncheck Requested removal to send it again.";
             log.Write("unsubscribe", broker.Name, "failed", message);
             throw new AppException(message);
         }
+
+        database.SetRemovalRequested(report.Id, broker.Id, true);
 
         var from = FromAddress();
         ComposedLetter letter;

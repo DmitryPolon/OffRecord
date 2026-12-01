@@ -438,6 +438,18 @@ public class HandMarkTests
         var saved = await removals.SendOneAsync(report.Id, "33across", CancellationToken.None);
         Assert.Equal(RemovalStatus.SavedToOutbox, saved.Status);
         Assert.True(database.FindReport(report.Id)!.Findings.Single(finding => finding.BrokerId == "33across").RemovalRequested);
+
+        var blocked = await Assert.ThrowsAsync<AppException>(() => removals.SendOneAsync(report.Id, "33across", CancellationToken.None));
+        Assert.Contains("Uncheck Requested removal", blocked.Message);
+        var skipped = await removals.SendListedAsync(report.Id, CancellationToken.None);
+        Assert.Equal(0, skipped.Recorded);
+
+        removals.Note(report.Id, "33across", false);
+        Assert.False(database.FindReport(report.Id)!.Findings.Single(finding => finding.BrokerId == "33across").RemovalRequested);
+        var again = await removals.SendListedAsync(report.Id, CancellationToken.None);
+        Assert.Equal(1, again.Recorded);
+        Assert.Equal(2, database.ListRemovals(person.Id, report.Id).Count);
+        Assert.True(database.FindReport(report.Id)!.Findings.Single(finding => finding.BrokerId == "33across").RemovalRequested);
     }
 }
 

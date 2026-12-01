@@ -401,9 +401,8 @@ async function viewPerson(id) {
         el("tbody", {}, file.brokers.map((row) => {
           const latest = row.results[row.results.length - 1];
           const box = el("input", { type: "checkbox" });
-          const locked = row.lastRemoval && row.lastRemoval.reportId === latest?.reportId && row.lastRemoval.status !== "requested";
-          box.checked = !!(latest?.removalRequested || (row.lastRemoval && row.lastRemoval.reportId === latest?.reportId));
-          box.disabled = locked || !latest;
+          box.checked = !!latest?.removalRequested;
+          box.disabled = !latest;
           box.addEventListener("change", () => {
             api(`/api/reports/${latest.reportId}/findings/${encodeURIComponent(row.broker.id)}/removal`, {
               method: "PUT",
@@ -444,6 +443,7 @@ async function viewPerson(id) {
     el("p", { class: "meta" }, "The first check runs when you ask for it. A re-run checks the same sites again and emails a broker only when sending is armed."),
     el("div", { class: "panel" }, scheduleForm),
     el("h2", {}, "Are they still listed?"),
+    el("p", { class: "meta" }, "Uncheck Requested removal to send that broker again."),
     rows,
     el("h2", {}, "Reports"),
     file.reports.length
@@ -651,6 +651,7 @@ async function viewNewReport(personId) {
     summary,
     el("div", { class: "row" },
       el("button", { class: "btn", type: "button", onclick: () => removeListed().catch((error) => main.prepend(banner(error.message, "error"))) }, "Remove all listed")),
+    el("p", { class: "meta" }, "Uncheck Requested removal to send that broker again. A failed letter, a draft, or any other earlier attempt stays on file."),
     el("div", { class: "searchbar" }, show),
     list,
   );
@@ -817,7 +818,7 @@ async function viewReport(id) {
         result: finding?.result || "not_checked",
         detail: finding?.detail || (broker.searchUrl ? "Not on this report." : "Removal or unsubscribe address only. Not opened by the name check."),
         checkedUrl: finding?.checkedUrl || null,
-        removalRequested: !!finding?.removalRequested || removals.some((removal) => removal.brokerId.toLowerCase() === broker.id.toLowerCase()),
+        removalRequested: !!finding?.removalRequested,
         hidden: !!broker.hidden,
       },
       name: broker.name,
@@ -882,6 +883,7 @@ async function viewReport(id) {
       el("button", { class: "btn secondary", type: "button", onclick: () => preview().catch((error) => previewBox.replaceChildren(banner(error.message, "error"))) }, "Read the letters"),
       el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests"),
       el("button", { class: "btn", type: "button", onclick: () => removeListed().catch((error) => main.prepend(banner(error.message, "error"))) }, "Remove all listed")),
+    el("p", { class: "meta" }, "Uncheck Requested removal to send that broker again. A failed letter, a draft, or any other earlier attempt stays on file."),
     previewBox,
     el("div", { class: "searchbar" }, show),
     el("p", { class: "meta" }, "Every broker is listed. Do not show again stays out of the other sorts."),
