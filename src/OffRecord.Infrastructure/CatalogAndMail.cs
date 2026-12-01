@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MailKit;
+using MailKit.Net.Imap;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
@@ -281,6 +282,12 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
     public async Task<DispatchResult> DispatchAsync(ComposedLetter letter, CancellationToken cancellationToken)
     {
         var settings = database.GetMailSettings();
+        if (settings.Delivery == DeliveryMode.GmailDrafts)
+        {
+            await AppendGmailDraftAsync(letter, settings, cancellationToken);
+            return new DispatchResult(DispatchOutcome.GmailDraft, null);
+        }
+
         if (settings.Delivery != DeliveryMode.Smtp || !settings.Armed)
         {
             await WriteDraftAsync(letter, cancellationToken);
@@ -307,6 +314,74 @@ public sealed class RemovalDispatcher(IOffRecordDatabase database, ISecretProtec
         var path = Path.Combine(directory, name);
         var bytes = ToUnsentDraft(letter);
         await File.WriteAllBytesAsync(path, bytes, cancellationToken);
+    }
+
+    private async Task AppendGmailDraftAsync(ComposedLetter letter, MailSettings settings, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrEmpty(settings.ProtectedPassword))
+        {
+            throw new InvalidOperationException("Gmail drafts need the Gmail address and an app password on the Mail page. The account password will not work.");
+        }
+
+        var password = protector.Unprotect(settings.ProtectedPassword);
+        using var message = BuildMessage(letter, unsent: false);
+        using var client = new ImapClient();
+        try
+        {
+            await client.ConnectAsync("imap.gmail.com", 993, SecureSocketOptions.SslOnConnect, cancellationToken);
+            try
+            {
+                await client.AuthenticateAsync(settings.Username, password, cancellationToken);
+            }
+            catch (Exception exception) when (IsGmailLoginRefusal(exception))
+            {
+                throw new InvalidOperationException(ExplainGmailLogin(exception.Message), exception);
+            }
+
+            var drafts = GmailDraftsFolder(client);
+            await drafts.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
+            await drafts.AppendAsync(message, MessageFlags.Draft, cancellationToken);
+        }
+        finally
+        {
+            password = "";
+            if (client.IsConnected)
+            {
+                await client.DisconnectAsync(true, CancellationToken.None);
+            }
+        }
+    }
+
+    private static IMailFolder GmailDraftsFolder(ImapClient client)
+    {
+        IMailFolder? folder;
+        try
+        {
+            folder = client.GetFolder(SpecialFolder.Drafts);
+        }
+        catch (FolderNotFoundException)
+        {
+            folder = client.GetFolder("[Gmail]/Drafts");
+        }
+
+        return folder ?? throw new InvalidOperationException("Gmail did not show a Drafts folder for this account.");
+    }
+
+    private static bool IsGmailLoginRefusal(Exception exception) =>
+        exception is AuthenticationException
+        || exception.Message.Contains("AUTHENTICATIONFAILED", StringComparison.OrdinalIgnoreCase)
+        || exception.Message.Contains("Application-specific password", StringComparison.OrdinalIgnoreCase)
+        || exception.Message.Contains("Invalid credentials", StringComparison.OrdinalIgnoreCase);
+
+    private static string ExplainGmailLogin(string? detail)
+    {
+        if (!string.IsNullOrWhiteSpace(detail)
+            && (detail.Contains("Application-specific password", StringComparison.OrdinalIgnoreCase) || detail.Contains("534", StringComparison.Ordinal)))
+        {
+            return "Gmail refused the account password. Create an app password at https://myaccount.google.com/apppasswords and paste it on the Mail page.";
+        }
+
+        return "Gmail refused the login. Use an app password from https://myaccount.google.com/apppasswords on the Mail page.";
     }
 
     private async Task SendSmtpAsync(ComposedLetter letter, MailSettings settings, CancellationToken cancellationToken)

@@ -342,7 +342,7 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
 
 public sealed record LetterPreview(string BrokerId, string BrokerName, string To, string From, string ReplyTo, string Subject, string Body);
 
-public sealed record RemovalBatch(int Recorded, int Sent, int Outbox, int Failed, IReadOnlyList<RemovalRequest> Removals);
+public sealed record RemovalBatch(int Recorded, int Sent, int Outbox, int Failed, IReadOnlyList<RemovalRequest> Removals, int Gmail = 0);
 
 public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatcher dispatcher, IUnsubscribeLog log)
 {
@@ -373,23 +373,15 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             throw new AppException($"This report has {listed.Count} listed brokers. Mark at most {MaxPerReport} before sending.");
         }
 
-        var settings = database.GetMailSettings();
-        if (settings.Delivery == DeliveryMode.Smtp && !settings.Armed)
-        {
-            throw new AppException("Sending is off. Arm it on the Mail page, or switch delivery to the outbox to record letters without mailing them.");
-        }
+        RequireDeliveryReady();
 
-        var (saved, sent, outbox, failed) = await DispatchAsync(person, report, listed, cancellationToken);
-        return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
+        var (saved, sent, outbox, failed, gmail) = await DispatchAsync(person, report, listed, cancellationToken);
+        return new RemovalBatch(saved.Count, sent, outbox, failed, saved, gmail);
     }
 
     public async Task<RemovalBatch> SendListedAsync(Guid reportId, CancellationToken cancellationToken)
     {
-        var settings = database.GetMailSettings();
-        if (settings.Delivery == DeliveryMode.Smtp && !settings.Armed)
-        {
-            throw new AppException("Sending is off. Arm it on the Mail page, or switch delivery to the outbox to record letters without mailing them.");
-        }
+        RequireDeliveryReady();
 
         var (person, report, listed) = Load(reportId);
         var done = database.ListRemovals(null, report.Id)
@@ -399,11 +391,25 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
         var ready = listed
             .Where(broker => !string.IsNullOrWhiteSpace(broker.Email) && !done.Contains(broker.Id))
             .ToList();
-        var (saved, sent, outbox, failed) = await DispatchAsync(person, report, ready, cancellationToken);
-        return new RemovalBatch(saved.Count, sent, outbox, failed, saved);
+        var (saved, sent, outbox, failed, gmail) = await DispatchAsync(person, report, ready, cancellationToken);
+        return new RemovalBatch(saved.Count, sent, outbox, failed, saved, gmail);
     }
 
-    private async Task<(List<RemovalRequest> Saved, int Sent, int Outbox, int Failed)> DispatchAsync(
+    private void RequireDeliveryReady()
+    {
+        var settings = database.GetMailSettings();
+        if (settings.Delivery == DeliveryMode.Smtp && !settings.Armed)
+        {
+            throw new AppException("Sending is off. Arm it on the Mail page, or switch delivery to drafts to record letters without mailing them.");
+        }
+
+        if (settings.Delivery == DeliveryMode.GmailDrafts && (string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrEmpty(settings.ProtectedPassword)))
+        {
+            throw new AppException("Gmail drafts need the Gmail address and an app password on the Mail page. The account password will not work.");
+        }
+    }
+
+    private async Task<(List<RemovalRequest> Saved, int Sent, int Outbox, int Failed, int Gmail)> DispatchAsync(
         Person person,
         SearchReport report,
         IReadOnlyList<Broker> brokers,
@@ -415,6 +421,7 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
         var saved = new List<RemovalRequest>();
         var sent = 0;
         var outbox = 0;
+        var gmail = 0;
         var failed = 0;
         for (var index = 0; index < brokers.Count; index++)
         {
@@ -443,17 +450,10 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             try
             {
                 var result = await dispatcher.DispatchAsync(letter, cancellationToken);
-                var status = result.Outcome == DispatchOutcome.Sent ? RemovalStatus.Sent : RemovalStatus.SavedToOutbox;
+                var status = StatusOf(result.Outcome);
                 saved.Add(Store(person, report, broker, letter, status, null));
                 log.Write("unsubscribe", broker.Name, Parsing.RemovalStatusName(status), null);
-                if (status == RemovalStatus.Sent)
-                {
-                    sent++;
-                }
-                else
-                {
-                    outbox++;
-                }
+                Count(status, ref sent, ref outbox, ref gmail);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -464,11 +464,35 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
             }
         }
 
-        return (saved, sent, outbox, failed);
+        return (saved, sent, outbox, failed, gmail);
+    }
+
+    private static RemovalStatus StatusOf(DispatchOutcome outcome) => outcome switch
+    {
+        DispatchOutcome.Sent => RemovalStatus.Sent,
+        DispatchOutcome.GmailDraft => RemovalStatus.GmailDraft,
+        _ => RemovalStatus.SavedToOutbox,
+    };
+
+    private static void Count(RemovalStatus status, ref int sent, ref int outbox, ref int gmail)
+    {
+        if (status == RemovalStatus.Sent)
+        {
+            sent++;
+        }
+        else if (status == RemovalStatus.GmailDraft)
+        {
+            gmail++;
+        }
+        else
+        {
+            outbox++;
+        }
     }
 
     public async Task<RemovalRequest> SendOneAsync(Guid reportId, string brokerId, CancellationToken cancellationToken)
     {
+        RequireDeliveryReady();
         var report = database.FindReport(reportId) ?? throw new AppException("That report is not on file.", 404);
         var person = database.FindPerson(report.PersonId) ?? throw new AppException("That person is not on file.", 404);
         var broker = database.FindBroker(brokerId.Trim()) ?? throw new AppException("That broker is not on file.", 404);
@@ -506,7 +530,7 @@ public sealed class RemovalService(IOffRecordDatabase database, IRemovalDispatch
         try
         {
             var result = await dispatcher.DispatchAsync(letter, cancellationToken);
-            var status = result.Outcome == DispatchOutcome.Sent ? RemovalStatus.Sent : RemovalStatus.SavedToOutbox;
+            var status = StatusOf(result.Outcome);
             log.Write("unsubscribe", broker.Name, Parsing.RemovalStatusName(status), null);
             return Store(person, report, broker, letter, status, null);
         }

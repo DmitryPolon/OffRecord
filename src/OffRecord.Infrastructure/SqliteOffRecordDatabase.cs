@@ -716,6 +716,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         {
             "sent" => RemovalStatus.Sent,
             "saved_to_outbox" => RemovalStatus.SavedToOutbox,
+            "gmail_draft" => RemovalStatus.GmailDraft,
             "requested" => RemovalStatus.Requested,
             "confirmed" => RemovalStatus.Confirmed,
             _ => RemovalStatus.Failed,

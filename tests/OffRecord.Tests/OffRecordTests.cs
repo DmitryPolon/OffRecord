@@ -405,6 +405,38 @@ public class HandMarkTests
     }
 }
 
+public class GmailDraftTests
+{
+    [Fact]
+    public async Task Gmail_drafts_stop_before_login_when_the_app_password_is_missing()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "offrecord-tests", Guid.NewGuid().ToString("N"));
+        var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
+        database.Migrate();
+        var protector = new FileSecretProtector(home);
+        new MailService(database, protector).Save(new MailInput("", 587, "sender@gmail.com", "sender@gmail.com", null, false, "gmail"));
+        Assert.Equal(DeliveryMode.GmailDrafts, database.GetMailSettings().Delivery);
+        database.AddBroker(new Broker
+        {
+            Id = "sample",
+            Name = "Sample",
+            Email = "reader@hotmail.com",
+            Region = "us",
+            Category = "custom",
+            Custom = true,
+        });
+        var person = new PeopleService(database).Save(null, new PersonInput("Ada", "Lovelace", ["ada@example.com"], null, null, null, null, null, null, null, "generic"));
+        var report = new ReportService(database, new TestClock(new DateOnly(2026, 5, 4)), new ScriptedProbe())
+            .FileManual(person.Id, [new FindingInput("sample", "listed")]);
+        var removals = new RemovalService(database, new RemovalDispatcher(database, protector), new UnsubscribeLog(database)) { Gap = TimeSpan.Zero };
+
+        var error = await Assert.ThrowsAsync<AppException>(() => removals.SendAsync(report.Id, false, CancellationToken.None));
+
+        Assert.Contains("app password", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(home, "drafts")));
+    }
+}
+
 file sealed class ScriptedProbe : IBrokerListingProbe
 {
     public Task<ListingCheck> CheckAsync(Person person, Broker broker, CancellationToken cancellationToken)

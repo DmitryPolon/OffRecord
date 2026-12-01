@@ -24,6 +24,7 @@ public enum RemovalStatus
 {
     Sent,
     SavedToOutbox,
+    GmailDraft,
     Failed,
     Requested,
     Confirmed,
@@ -42,6 +43,7 @@ public enum DeliveryMode
 {
     Outbox,
     Smtp,
+    GmailDrafts,
 }
 
 public enum FreezeStatus

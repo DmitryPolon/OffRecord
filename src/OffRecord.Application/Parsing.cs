@@ -66,10 +66,16 @@ public static class Parsing
     {
         "" or "outbox" => DeliveryMode.Outbox,
         "smtp" => DeliveryMode.Smtp,
-        _ => throw new AppException("Delivery must be outbox or smtp."),
+        "gmail" => DeliveryMode.GmailDrafts,
+        _ => throw new AppException("Delivery must be outbox, gmail, or smtp."),
     };
 
-    public static string DeliveryName(DeliveryMode mode) => mode == DeliveryMode.Smtp ? "smtp" : "outbox";
+    public static string DeliveryName(DeliveryMode mode) => mode switch
+    {
+        DeliveryMode.Smtp => "smtp",
+        DeliveryMode.GmailDrafts => "gmail",
+        _ => "outbox",
+    };
 
     public static FreezeStatus Freeze(string? value) => (value ?? "").Trim().ToLowerInvariant() switch
     {
@@ -93,6 +99,7 @@ public static class Parsing
     {
         RemovalStatus.Sent => "sent",
         RemovalStatus.SavedToOutbox => "saved_to_outbox",
+        RemovalStatus.GmailDraft => "gmail_draft",
         RemovalStatus.Requested => "requested",
         RemovalStatus.Confirmed => "confirmed",
         _ => "failed",

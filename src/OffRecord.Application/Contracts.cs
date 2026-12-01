@@ -24,6 +24,7 @@ public enum DispatchOutcome
 {
     Sent,
     SavedToOutbox,
+    GmailDraft,
 }
 
 public sealed record DispatchResult(DispatchOutcome Outcome, string? Error);

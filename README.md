@@ -79,7 +79,7 @@ Then run the app:
 
 To prove a real mailbox, add a broker whose address is your own inbox, switch delivery to SMTP, arm sending, and record one request. Brokers in the catalog are not written to until you mark them listed and arm sending.
 
-Gmail needs an app password, not the normal account password. Port 465 uses implicit TLS. Other ports use STARTTLS. A connection that cannot use TLS is refused.
+Gmail needs an app password, not the normal account password. On Mail, choose Gmail drafts and paste that app password. Remove then places the letter in the Gmail Drafts folder and does not send it. Port 465 uses implicit TLS. Other ports use STARTTLS. A connection that cannot use TLS is refused.
 
 ## How the code is split
 

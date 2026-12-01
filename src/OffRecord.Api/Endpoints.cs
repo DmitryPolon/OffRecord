@@ -124,6 +124,7 @@ public static class ApiEndpoints
                 batch.Recorded,
                 batch.Sent,
                 batch.Outbox,
+                batch.Gmail,
                 batch.Failed,
                 removals = batch.Removals.Select(item => RemovalJson(item, includeBody: false)),
             });
@@ -199,6 +200,7 @@ public static class ApiEndpoints
             batch.Recorded,
             batch.Sent,
             batch.Outbox,
+            batch.Gmail,
             batch.Failed,
             removals = batch.Removals.Select(item => RemovalJson(item, includeBody: false)),
         });
