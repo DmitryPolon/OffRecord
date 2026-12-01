@@ -78,6 +78,8 @@ public interface IOffRecordDatabase
 
     MailSettings GetMailSettings();
     void SaveMailSettings(MailSettings settings);
+    string? GetSetting(string key);
+    void SetSetting(string key, string value);
 
     IReadOnlyList<FreezeNote> GetFreezes(Guid personId);
     void SaveFreeze(Guid personId, FreezeNote note);

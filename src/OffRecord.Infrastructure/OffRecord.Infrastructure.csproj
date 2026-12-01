@@ -7,11 +7,10 @@
   <ItemGroup>
     <PackageReference Include="MailKit" Version="5.0.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.11" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\..\data\brokers.yaml" Link="Seed\brokers.yaml" LogicalName="OffRecord.Infrastructure.brokers.yaml" />
+    <EmbeddedResource Include="..\..\data\catalog.json" Link="Seed\catalog.json" LogicalName="OffRecord.Infrastructure.catalog.json" />
   </ItemGroup>
 
   <PropertyGroup>

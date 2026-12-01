@@ -2,7 +2,7 @@
 
 OffRecord keeps a private record of data-broker searches and the removal letters you send. The broker list, the reports, and the mailbox password stay in a file on that computer.
 
-The starter catalog of brokers comes from [digisamroc/eraser](https://github.com/digisamroc/eraser). The catalog file imported here is `data/brokers.yaml` from that repository. Eraser is a Go program that emails removal requests for you. OffRecord is a separate .NET application: you run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
+A report checks the name-search pages in [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`, checked on 23 November 2026. The file imported here is `data/catalog.json`, which keeps each broker's removal page and removal email from that file. Unsubscribe addresses that are only in [digisamroc/eraser](https://github.com/digisamroc/eraser) `data/brokers.yaml` are kept as well. Eraser is a Go program that emails removal requests for you. OffRecord is a separate .NET application: you run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
 
 You do not need to install or run the Go version to use this.
 
@@ -10,7 +10,7 @@ This repository does not contain a mailbox password, an encryption key, a databa
 
 ## What a report is
 
-A report is a date plus one result for every broker. For each people-search broker that publishes a name page, the service requests that page with the person's first and last name and records **listed**, **not listed**, or **not checked**. Email, phone, street address, and date of birth are not sent. Marketing entries in the catalog have an opt-out address and no public listing page, so they stay not checked. If a line is wrong, correct it on the report before recording a letter.
+A report is a date plus one result for every broker that publishes a name-search page. The service requests that page with the person's first and last name, and the city and state when the page asks for them, and records **listed**, **not listed**, or **not checked**. Email, phone, street address, and date of birth are not sent. Brokers that only publish a removal or unsubscribe address stay on the broker list and are not part of the name check. The saved letter includes that removal page when the catalog has one. If a line is wrong, correct it on the report before recording a letter.
 
 When you record a removal request, the database stores the broker, the time, and the full letter: who it was to, the subject, and the body. A later report sits beside that letter, so you can see whether the broker was still listing the person.
 
@@ -91,4 +91,4 @@ SQLite ships inside the program. You do not install it, and you do not run SQL S
 
 ## Credit
 
-OffRecord follows the idea in [digisamroc/eraser](https://github.com/digisamroc/eraser): a local tool that asks data brokers to delete personal information, using a catalog you can read. The broker entries in `data/brokers.yaml` are imported from that repository's `data/brokers.yaml`. Thank you to digisamroc for publishing both the idea and the list.
+OffRecord follows the idea in [digisamroc/eraser](https://github.com/digisamroc/eraser): a local tool that asks data brokers to delete personal information, using a catalog you can read. `data/brokers.yaml` is that repository's broker file, and its removal and unsubscribe addresses are included. The name-search pages and the rest of the removal pages come from [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`. That repository is MIT-licensed. Its sources keep their own terms: PersProtect is CC BY 4.0, The Markup / CalMatters data is Apache 2.0, and the California Privacy Protection Agency broker registry keeps its own terms. Thank you to digisamroc and to cvs0 for publishing the lists.

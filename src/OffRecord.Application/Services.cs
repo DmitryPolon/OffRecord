@@ -200,7 +200,7 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
         CancellationToken cancellationToken)
     {
         var person = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
-        var brokers = database.ListBrokers();
+        var brokers = database.ListBrokers().Where(broker => !string.IsNullOrWhiteSpace(broker.SearchUrl)).ToList();
         var findings = new SearchFinding[brokers.Count];
         await Parallel.ForEachAsync(
             brokers.Select((broker, index) => (broker, index)),
@@ -216,7 +216,7 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
                     CheckedUrl = check.CheckedUrl,
                 };
                 findings[item.index] = finding;
-                if (onChecked is not null && item.broker.Category is "people-search" or "background-check")
+                if (onChecked is not null)
                 {
                     await onChecked(item.broker, finding);
                 }

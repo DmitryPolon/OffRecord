@@ -303,7 +303,7 @@ async function viewNewReport(personId) {
     api(`/api/people/${personId}`),
     api("/api/brokers"),
   ]);
-  const targets = brokers.filter((broker) => broker.category === "people-search" || broker.category === "background-check");
+  const targets = brokers.filter((broker) => broker.searchUrl);
   const rows = new Map();
   const list = el("div", { class: "panel" });
   for (const broker of targets) {
@@ -312,7 +312,7 @@ async function viewNewReport(personId) {
     rows.set(broker.id, row);
     list.append(row);
   }
-  const summary = el("p", { class: "meta" }, `Checking ${targets.length} people-search and background-check sites. Results appear as each site answers.`);
+  const summary = el("p", { class: "meta" }, `Checking ${targets.length} sites that publish a name search. Removal and unsubscribe addresses stay on the broker list. Results appear as each site answers.`);
   main.replaceChildren(
     el("p", { class: "meta" }, el("a", { href: `#/people/${personId}` }, "Back to the file")),
     el("h1", {}, `Check ${person.fullName}`),
@@ -410,8 +410,9 @@ async function viewReport(id) {
         el("strong", {}, broker?.name || finding.brokerId),
         " ",
         statusPill(finding.result),
-        el("div", { class: "tiny" }, finding.detail || broker?.email || ""),
-        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Page that was checked")) : null),
+        el("div", { class: "tiny" }, finding.detail || broker?.email || "No removal email. Use the opt-out page."),
+        finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Page that was checked")) : null,
+        broker?.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null),
       el("div", { class: "row" },
         el("button", { class: "btn secondary", type: "button", onclick: () => correct(finding.brokerId, "listed").catch((error) => main.prepend(banner(error.message, "error"))) }, "Listed"),
         el("button", { class: "btn secondary", type: "button", onclick: () => correct(finding.brokerId, "not_listed").catch((error) => main.prepend(banner(error.message, "error"))) }, "Not listed")));
@@ -448,7 +449,9 @@ async function viewReport(id) {
     el("div", { class: "panel" }, notListed.length ? notListed.map(findingRow) : el("p", {}, "No site reported a clear miss.")),
     el("h2", {}, "Checked, but no answer"),
     el("div", { class: "panel" }, unanswered.length ? unanswered.map(findingRow) : el("p", {}, "Every site that has a public name page returned a yes or a no.")),
-    el("p", { class: "meta" }, `${skipped.length} catalog entries have no public listing page, mostly marketing opt-out addresses.`),
+    el("p", { class: "meta" }, skipped.length
+      ? `${skipped.length} rows on this report had no name-search page.`
+      : "Brokers with only a removal or unsubscribe address are on the Brokers page. They are not part of this name check."),
     el("h2", {}, "Letters already logged"),
     removals.length
       ? el("ul", {}, removals.map((removal) => el("li", {}, el("a", { href: `#/removals/${removal.id}` }, `${removal.brokerName} · ${removal.status}`))))
@@ -475,9 +478,14 @@ async function viewBrokers() {
   const query = el("input", { type: "search", placeholder: "Search the catalog" });
   function paint() {
     const needle = query.value.trim().toLowerCase();
-    const matched = brokers.filter((broker) => `${broker.name} ${broker.email} ${broker.category}`.toLowerCase().includes(needle)).slice(0, 80);
+    const matched = brokers.filter((broker) => `${broker.name} ${broker.email} ${broker.category} ${broker.optOutUrl || ""}`.toLowerCase().includes(needle)).slice(0, 80);
     list.replaceChildren(el("p", { class: "meta" }, `${brokers.length} in the catalog. Showing ${matched.length}.`), ...matched.map((broker) => el("div", { class: "broker-row" },
-      el("div", {}, el("strong", {}, broker.name), broker.custom ? el("span", { class: "pill idle" }, "Added by you") : null, el("div", { class: "tiny" }, `${broker.category} · ${broker.email}`)))));
+      el("div", {},
+        el("strong", {}, broker.name),
+        broker.custom ? el("span", { class: "pill idle" }, "Added by you") : null,
+        broker.searchUrl ? el("span", { class: "pill" }, "Name search") : el("span", { class: "pill idle" }, "Unsubscribe"),
+        el("div", { class: "tiny" }, `${broker.category} · ${broker.email || "No removal email"}`),
+        broker.optOutUrl ? el("div", {}, el("a", { href: broker.optOutUrl, target: "_blank", rel: "noreferrer" }, "Removal page")) : null))));
   }
   query.addEventListener("input", paint);
   paint();
@@ -502,7 +510,7 @@ async function viewBrokers() {
   });
   main.replaceChildren(
     el("h1", {}, "Brokers"),
-    el("p", { class: "lede" }, "The starter catalog is imported from digisamroc/eraser and kept on this computer. Add a broker if someone you care about is missing."),
+    el("p", { class: "lede" }, "Name-search pages come from the v4 broker file. Removal and unsubscribe addresses from that file and from digisamroc/eraser are kept on this computer. Add a broker if someone you care about is missing."),
     el("div", { class: "panel" }, el("h2", {}, "Add one"), form),
     el("div", { class: "searchbar" }, query),
     el("div", { class: "panel" }, list),

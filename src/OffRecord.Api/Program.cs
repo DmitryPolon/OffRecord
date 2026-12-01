@@ -22,10 +22,10 @@ public static class OffRecordHost
         Directory.CreateDirectory(home);
         var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
         database.Migrate();
-        var imported = new BrokerCatalogImporter(database).ImportIfEmpty();
+        var imported = new BrokerCatalogImporter(database).ImportCurrent();
         if (imported > 0)
         {
-            Console.WriteLine($"Imported {imported} brokers from the digisamroc/eraser catalog.");
+            Console.WriteLine($"Imported {imported} brokers. Name searches come from the v4 broker file. Removal and unsubscribe addresses from that file and from digisamroc/eraser are kept.");
         }
 
         builder.Services.AddSingleton<IOffRecordDatabase>(database);

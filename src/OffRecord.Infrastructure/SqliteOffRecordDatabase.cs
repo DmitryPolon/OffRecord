@@ -43,6 +43,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
                 email TEXT NOT NULL,
                 website TEXT,
                 opt_out_url TEXT,
+                search_url TEXT,
                 region TEXT NOT NULL,
                 category TEXT NOT NULL,
                 custom INTEGER NOT NULL
@@ -104,6 +105,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
             """);
         EnsureColumn(connection, "search_findings", "detail", "TEXT");
         EnsureColumn(connection, "search_findings", "checked_url", "TEXT");
+        EnsureColumn(connection, "brokers", "search_url", "TEXT");
     });
 
     public int CountBrokers() => Locked(connection => ScalarInt(connection, "SELECT COUNT(*) FROM brokers"));
@@ -417,6 +419,14 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         };
     });
 
+    public string? GetSetting(string key) => Locked(connection =>
+    {
+        var values = ReadSettings(connection);
+        return values.TryGetValue(key, out var value) ? value : null;
+    });
+
+    public void SetSetting(string key, string value) => Locked(connection => UpsertSetting(connection, key, value));
+
     public void SaveMailSettings(MailSettings settings) => Locked(connection =>
     {
         UpsertSetting(connection, "mail.host", settings.Host);
@@ -563,14 +573,15 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO brokers (id, name, email, website, opt_out_url, region, category, custom)
-            VALUES ($id, $name, $email, $website, $opt, $region, $category, $custom)
+            INSERT INTO brokers (id, name, email, website, opt_out_url, search_url, region, category, custom)
+            VALUES ($id, $name, $email, $website, $opt, $search, $region, $category, $custom)
             """;
         command.Parameters.AddWithValue("$id", broker.Id);
         command.Parameters.AddWithValue("$name", broker.Name);
         command.Parameters.AddWithValue("$email", broker.Email);
         command.Parameters.AddWithValue("$website", (object?)broker.Website ?? DBNull.Value);
         command.Parameters.AddWithValue("$opt", (object?)broker.OptOutUrl ?? DBNull.Value);
+        command.Parameters.AddWithValue("$search", (object?)broker.SearchUrl ?? DBNull.Value);
         command.Parameters.AddWithValue("$region", broker.Region);
         command.Parameters.AddWithValue("$category", broker.Category);
         command.Parameters.AddWithValue("$custom", broker.Custom ? 1 : 0);
@@ -616,6 +627,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         Email = reader.GetString(reader.GetOrdinal("email")),
         Website = ReadString(reader, "website"),
         OptOutUrl = ReadString(reader, "opt_out_url"),
+        SearchUrl = ReadString(reader, "search_url"),
         Region = reader.GetString(reader.GetOrdinal("region")),
         Category = reader.GetString(reader.GetOrdinal("category")),
         Custom = reader.GetInt32(reader.GetOrdinal("custom")) == 1,

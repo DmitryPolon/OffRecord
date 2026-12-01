@@ -100,8 +100,11 @@ public class CatalogAndStoreTests
     public async Task The_eraser_catalog_imports_and_a_report_keeps_the_letter()
     {
         var catalog = BrokerCatalogImporter.ReadCatalog();
-        Assert.Contains(catalog, broker => broker.Id == "spokeo" && broker.Email == "privacy@spokeo.com");
+        Assert.Contains(catalog, broker => broker.Id == "spokeo" && broker.Email == "privacy@spokeo.com" && broker.OptOutUrl == "https://www.spokeo.com/optout" && broker.SearchUrl == "https://www.spokeo.com/{first}-{last}/{region}/{city}");
+        Assert.Contains(catalog, broker => broker.Id == "whitepages" && broker.OptOutUrl == "https://www.whitepages.com/suppression-requests");
+        Assert.Contains(catalog, broker => broker.Id == "hamza-online-services" && broker.Email == "zohandurani@hotmail.com");
         Assert.True(catalog.Count > 500);
+        Assert.True(catalog.Count(broker => broker.SearchUrl is not null) > 50);
 
         var home = Path.Combine(Path.GetTempPath(), "offrecord-tests", Guid.NewGuid().ToString("N"));
         var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
@@ -192,15 +195,21 @@ public class ListingTests
             Id = "spokeo",
             Name = "Spokeo",
             Email = "privacy@spokeo.com",
+            OptOutUrl = "https://www.spokeo.com/optout",
+            SearchUrl = "https://www.spokeo.com/{first}-{last}/{region}/{city}",
             Region = "us",
             Category = "people-search",
         };
-        var marketing = spokeo with { Id = "acme-mail", Name = "Acme", Category = "marketing" };
+        var marketing = spokeo with { Id = "acme-mail", Name = "Acme", Category = "marketing", SearchUrl = null };
 
         var url = BrokerLookup.SearchUrl(spokeo, person);
         Assert.Equal("https://www.spokeo.com/Jane-Doe", url);
         Assert.DoesNotContain("example.com", url);
         Assert.Null(BrokerLookup.SearchUrl(marketing, person));
+        var placed = person with { City = "Providence", Region = "RI" };
+        Assert.Equal("https://www.spokeo.com/Jane-Doe/RI/Providence", BrokerLookup.SearchUrl(spokeo, placed));
+        var letter = LetterComposer.Compose(person, spokeo, "ada@example.com");
+        Assert.Contains("https://www.spokeo.com/optout", letter.Body);
     }
 
     [Fact]
@@ -221,7 +230,15 @@ public class ListingTests
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
         var probe = new HttpBrokerListingProbe(client);
         var person = new Person { Id = Guid.NewGuid(), FirstName = "Jane", LastName = "Doe", Emails = ["jane.doe@example.com"] };
-        var broker = new Broker { Id = "spokeo", Name = "Spokeo", Email = "privacy@spokeo.com", Region = "us", Category = "people-search" };
+        var broker = new Broker
+        {
+            Id = "spokeo",
+            Name = "Spokeo",
+            Email = "privacy@spokeo.com",
+            SearchUrl = "https://www.spokeo.com/{first}-{last}",
+            Region = "us",
+            Category = "people-search",
+        };
 
         var check = await probe.CheckAsync(person, broker, CancellationToken.None);
 

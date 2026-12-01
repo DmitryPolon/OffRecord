@@ -74,6 +74,7 @@ public sealed record Broker
     public required string Email { get; init; }
     public string? Website { get; init; }
     public string? OptOutUrl { get; init; }
+    public string? SearchUrl { get; init; }
     public required string Region { get; init; }
     public required string Category { get; init; }
     public bool Custom { get; init; }

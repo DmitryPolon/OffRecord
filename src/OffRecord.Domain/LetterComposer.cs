@@ -61,6 +61,13 @@ public static class LetterComposer
             lines.Add($"Date of birth: {person.DateOfBirth.Value:yyyy-MM-dd}");
         }
 
+        if (!string.IsNullOrWhiteSpace(broker.OptOutUrl))
+        {
+            lines.Add("");
+            lines.Add("Your removal page, if this request should also be entered there:");
+            lines.Add(broker.OptOutUrl.Trim());
+        }
+
         lines.Add("");
         lines.Add("Please confirm in writing when the deletion is complete, including removal");
         lines.Add("from public search results and from any downstream buyers you can reach.");

@@ -1,13 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
 using OffRecord.Application;
 using OffRecord.Domain;
-using YamlDotNet.Serialization;
-using YamlDotNet.Serialization.NamingConventions;
 
 namespace OffRecord.Infrastructure;
 
@@ -107,50 +106,57 @@ public sealed class FileSecretProtector : ISecretProtector
     }
 }
 
-public sealed class BrokerFileDto
+public sealed class CatalogFile
 {
-    public List<BrokerRowDto> Brokers { get; set; } = [];
+    public string? Id { get; set; }
+    public string? Source { get; set; }
+    public List<CatalogRow> Brokers { get; set; } = [];
 }
 
-public sealed class BrokerRowDto
+public sealed class CatalogRow
 {
     public string? Id { get; set; }
     public string? Name { get; set; }
     public string? Email { get; set; }
     public string? Website { get; set; }
-
-    [YamlMember(Alias = "opt_out_url")]
     public string? OptOutUrl { get; set; }
-
+    public string? SearchUrl { get; set; }
     public string? Region { get; set; }
     public string? Category { get; set; }
 }
 
 public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
 {
-    public int ImportIfEmpty()
+    public int ImportCurrent()
     {
-        if (database.ListBrokers().Any(broker => !broker.Custom))
+        var file = ReadFile();
+        var stamp = string.IsNullOrWhiteSpace(file.Id) ? "catalog" : file.Id.Trim();
+        if (database.GetSetting("catalog.id") == stamp)
         {
             return 0;
         }
 
-        var brokers = ReadCatalog();
+        var brokers = ToBrokers(file);
         database.ReplaceSeedBrokers(brokers);
+        database.SetSetting("catalog.id", stamp);
         return brokers.Count;
     }
 
-    public static IReadOnlyList<Broker> ReadCatalog()
+    public static IReadOnlyList<Broker> ReadCatalog() => ToBrokers(ReadFile());
+
+    private static CatalogFile ReadFile()
     {
         var assembly = typeof(BrokerCatalogImporter).Assembly;
-        using var stream = assembly.GetManifestResourceStream("OffRecord.Infrastructure.brokers.yaml")
+        using var stream = assembly.GetManifestResourceStream("OffRecord.Infrastructure.catalog.json")
             ?? throw new InvalidOperationException("The broker catalog is missing from the app.");
-        using var reader = new StreamReader(stream);
-        var deserializer = new DeserializerBuilder()
-            .WithNamingConvention(CamelCaseNamingConvention.Instance)
-            .IgnoreUnmatchedProperties()
-            .Build();
-        var file = deserializer.Deserialize<BrokerFileDto>(reader) ?? new BrokerFileDto();
+        return JsonSerializer.Deserialize<CatalogFile>(stream, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+        }) ?? new CatalogFile();
+    }
+
+    private static IReadOnlyList<Broker> ToBrokers(CatalogFile file)
+    {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var brokers = new List<Broker>();
         foreach (var row in file.Brokers)
@@ -158,19 +164,28 @@ public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
             var id = row.Id?.Trim() ?? "";
             var name = row.Name?.Trim() ?? "";
             var email = row.Email?.Trim() ?? "";
-            if (id.Length == 0 || name.Length == 0 || !seen.Add(id))
+            var optOut = MailSafety.CleanHttpUrl(row.OptOutUrl);
+            if (id.Length == 0 || name.Length == 0 || !seen.Add(id) || (email.Length == 0 && optOut is null))
             {
                 continue;
             }
 
             try
             {
-                MailSafety.RequireAddress(email, "Broker email");
                 MailSafety.RequireHeader(name, "Broker name");
+                if (email.Length > 0)
+                {
+                    MailSafety.RequireAddress(email, "Broker email");
+                }
             }
             catch (InvalidOperationException)
             {
-                continue;
+                if (optOut is null)
+                {
+                    continue;
+                }
+
+                email = "";
             }
 
             brokers.Add(new Broker
@@ -179,13 +194,36 @@ public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
                 Name = name,
                 Email = email,
                 Website = MailSafety.CleanHttpUrl(row.Website),
-                OptOutUrl = MailSafety.CleanHttpUrl(row.OptOutUrl),
+                OptOutUrl = optOut,
+                SearchUrl = CleanSearchUrl(row.SearchUrl),
                 Region = string.IsNullOrWhiteSpace(row.Region) ? "us" : row.Region.Trim().ToLowerInvariant(),
                 Category = string.IsNullOrWhiteSpace(row.Category) ? "other" : row.Category.Trim().ToLowerInvariant(),
             });
         }
 
         return brokers;
+    }
+
+    private static string? CleanSearchUrl(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || !value.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var template = value.Trim();
+        var withoutTokens = template
+            .Replace("{first}", "a", StringComparison.Ordinal)
+            .Replace("{last}", "b", StringComparison.Ordinal)
+            .Replace("{name}", "a", StringComparison.Ordinal)
+            .Replace("{city}", "c", StringComparison.Ordinal)
+            .Replace("{region}", "d", StringComparison.Ordinal);
+        if (withoutTokens.Contains('{') || withoutTokens.Contains('}') || !Uri.TryCreate(withoutTokens, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return null;
+        }
+
+        return template;
     }
 }
 

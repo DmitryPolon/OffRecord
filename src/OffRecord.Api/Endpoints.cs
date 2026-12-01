@@ -206,6 +206,7 @@ public static class ApiEndpoints
         broker.Email,
         broker.Website,
         broker.OptOutUrl,
+        broker.SearchUrl,
         broker.Region,
         broker.Category,
         broker.Custom,

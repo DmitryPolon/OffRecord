@@ -13,42 +13,49 @@ public static class BrokerLookup
 {
     public static string? SearchUrl(Broker broker, Person person)
     {
-        var first = Letters(person.FirstName);
-        var last = Letters(person.LastName);
-        if (first.Length == 0 || last.Length == 0)
+        var template = broker.SearchUrl;
+        if (string.IsNullOrWhiteSpace(template))
         {
             return null;
         }
 
-        var firstQuery = Uri.EscapeDataString(person.FirstName.Trim());
-        var lastQuery = Uri.EscapeDataString(person.LastName.Trim());
-        var titled = $"{Title(first)}-{Title(last)}";
-        var dashed = $"{first}-{last}";
-        return broker.Id switch
+        var first = person.FirstName.Trim();
+        var last = person.LastName.Trim();
+        if (Letters(first).Length == 0 || Letters(last).Length == 0)
         {
-            "spokeo" => $"https://www.spokeo.com/{titled}",
-            "truepeoplesearch" => $"https://www.truepeoplesearch.com/results?name={firstQuery}%20{lastQuery}",
-            "fastpeoplesearch" => $"https://www.fastpeoplesearch.com/name/{dashed}",
-            "thatsthem" => $"https://thatsthem.com/name/{titled}",
-            "familytreenow" => $"https://www.familytreenow.com/search/genealogy/results?first={firstQuery}&last={lastQuery}",
-            "searchpeoplefree" => $"https://www.searchpeoplefree.com/find/{dashed}",
-            "zabasearch" => $"https://www.zabasearch.com/people/{first}+{last}/",
-            "whitepages" => $"https://www.whitepages.com/name/{titled}",
-            "usphonebook" => $"https://www.usphonebook.com/{dashed}",
-            "nuwber" => $"https://nuwber.com/search?name={firstQuery}%20{lastQuery}",
-            "addresses" => $"https://www.addresses.com/people/{first}+{last}",
-            "advancedbackgroundchecks" => $"https://www.advancedbackgroundchecks.com/{dashed}",
-            "beenverified" => $"https://www.beenverified.com/people/{dashed}/",
-            "intelius" => $"https://www.intelius.com/people-search/{dashed}/",
-            "instantcheckmate" => $"https://www.instantcheckmate.com/people/{dashed}/",
-            "truthfinder" => $"https://www.truthfinder.com/people-search/{dashed}/",
-            "mylife" => $"https://www.mylife.com/{dashed}/",
-            "pipl" => $"https://pipl.com/search/?q={firstQuery}+{lastQuery}",
-            "neighborwho" => $"https://neighborwho.com/search?name={firstQuery}%20{lastQuery}",
-            "idtrue" => $"https://www.idtrue.com/people/{dashed}",
-            "publicrecordsnow" => $"https://www.publicrecordsnow.com/name/{dashed}",
-            _ => null,
+            return null;
+        }
+
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["first"] = first,
+            ["last"] = last,
+            ["name"] = $"{first} {last}",
+            ["city"] = person.City?.Trim() ?? "",
+            ["region"] = person.Region?.Trim() ?? "",
         };
+        var replaced = Token.Replace(template, match =>
+        {
+            var value = values[match.Groups[1].Value];
+            return Uri.EscapeDataString(value);
+        });
+        if (replaced.Contains('{') || replaced.Contains('}') || !Uri.TryCreate(replaced, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var path = string.Join("/", uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries));
+        var query = string.Join("&", (uri.Query.Length > 1 ? uri.Query[1..] : "").Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(part =>
+            {
+                var split = part.IndexOf('=');
+                return split < 0 || split < part.Length - 1;
+            }));
+        var builder = new UriBuilder(uri.Scheme, uri.IdnHost, uri.IsDefaultPort ? -1 : uri.Port, path)
+        {
+            Query = query,
+        };
+        return builder.Uri.GetComponents(UriComponents.Scheme | UriComponents.Host | UriComponents.Port | UriComponents.PathAndQuery, UriFormat.UriEscaped);
     }
 
     public static string SkipReason(Broker broker, Person person)
@@ -58,9 +65,9 @@ public static class BrokerLookup
             return "A first and last name are required before a broker can be checked.";
         }
 
-        return broker.Category is "people-search" or "background-check"
-            ? "This broker has no public name-search page."
-            : "No public listing page. This catalog entry is an opt-out address.";
+        return string.IsNullOrWhiteSpace(broker.SearchUrl)
+            ? "No public listing page. This catalog entry is an opt-out or unsubscribe address."
+            : "This broker has no public name-search page.";
     }
 
     private static string Letters(string value)
@@ -69,8 +76,7 @@ public static class BrokerLookup
         return new string(chars);
     }
 
-    private static string Title(string slug) =>
-        slug.Length == 0 ? slug : char.ToUpperInvariant(slug[0]) + slug[1..];
+    private static readonly System.Text.RegularExpressions.Regex Token = new("\\{(first|last|name|city|region)\\}", System.Text.RegularExpressions.RegexOptions.Compiled);
 }
 
 public static class ListingPage
