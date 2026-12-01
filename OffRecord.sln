@@ -1,0 +1,64 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{B285140A-9F38-428A-A348-9FD25FC4849A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OffRecord.Domain", "src\OffRecord.Domain\OffRecord.Domain.csproj", "{F471D386-EF69-4871-A3CF-ECBF5664AB6D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OffRecord.Application", "src\OffRecord.Application\OffRecord.Application.csproj", "{36EE85E8-B29E-40F9-93E4-34AF5A2EEE5C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OffRecord.Infrastructure", "src\OffRecord.Infrastructure\OffRecord.Infrastructure.csproj", "{A80FD905-5364-45D0-A6D4-887435FB86E4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OffRecord.Api", "src\OffRecord.Api\OffRecord.Api.csproj", "{9525AF5A-F6F4-4D20-879A-E9DB6F4F279E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OffRecord.Windows", "src\OffRecord.Windows\OffRecord.Windows.csproj", "{D38993C5-266F-407A-A883-CC6530177F46}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{C2F99241-E1D6-4901-A3C2-261927B712CC}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OffRecord.Tests", "tests\OffRecord.Tests\OffRecord.Tests.csproj", "{E1C9BBA5-6BCF-495F-BB3F-C37F24EA96C2}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F471D386-EF69-4871-A3CF-ECBF5664AB6D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F471D386-EF69-4871-A3CF-ECBF5664AB6D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F471D386-EF69-4871-A3CF-ECBF5664AB6D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F471D386-EF69-4871-A3CF-ECBF5664AB6D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{36EE85E8-B29E-40F9-93E4-34AF5A2EEE5C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{36EE85E8-B29E-40F9-93E4-34AF5A2EEE5C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{36EE85E8-B29E-40F9-93E4-34AF5A2EEE5C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{36EE85E8-B29E-40F9-93E4-34AF5A2EEE5C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A80FD905-5364-45D0-A6D4-887435FB86E4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A80FD905-5364-45D0-A6D4-887435FB86E4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A80FD905-5364-45D0-A6D4-887435FB86E4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A80FD905-5364-45D0-A6D4-887435FB86E4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9525AF5A-F6F4-4D20-879A-E9DB6F4F279E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9525AF5A-F6F4-4D20-879A-E9DB6F4F279E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9525AF5A-F6F4-4D20-879A-E9DB6F4F279E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9525AF5A-F6F4-4D20-879A-E9DB6F4F279E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D38993C5-266F-407A-A883-CC6530177F46}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D38993C5-266F-407A-A883-CC6530177F46}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D38993C5-266F-407A-A883-CC6530177F46}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D38993C5-266F-407A-A883-CC6530177F46}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E1C9BBA5-6BCF-495F-BB3F-C37F24EA96C2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E1C9BBA5-6BCF-495F-BB3F-C37F24EA96C2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E1C9BBA5-6BCF-495F-BB3F-C37F24EA96C2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E1C9BBA5-6BCF-495F-BB3F-C37F24EA96C2}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{F471D386-EF69-4871-A3CF-ECBF5664AB6D} = {B285140A-9F38-428A-A348-9FD25FC4849A}
+		{36EE85E8-B29E-40F9-93E4-34AF5A2EEE5C} = {B285140A-9F38-428A-A348-9FD25FC4849A}
+		{A80FD905-5364-45D0-A6D4-887435FB86E4} = {B285140A-9F38-428A-A348-9FD25FC4849A}
+		{9525AF5A-F6F4-4D20-879A-E9DB6F4F279E} = {B285140A-9F38-428A-A348-9FD25FC4849A}
+		{D38993C5-266F-407A-A883-CC6530177F46} = {B285140A-9F38-428A-A348-9FD25FC4849A}
+		{E1C9BBA5-6BCF-495F-BB3F-C37F24EA96C2} = {C2F99241-E1D6-4901-A3C2-261927B712CC}
+	EndGlobalSection
+EndGlobal
