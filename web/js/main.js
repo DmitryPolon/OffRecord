@@ -315,10 +315,8 @@ function viewPersonForm(person) {
       field("Country", input("country", person?.country)),
       field("Phone", input("phone", person?.phone)),
       field("Date of birth", input("dateOfBirth", person?.dateOfBirth?.slice?.(0, 10) || person?.dateOfBirth || "", "date")),
-      field("Letter", el("select", { name: "letter" },
-        option("generic", "Generic", person?.letter),
-        option("gdpr", "GDPR", person?.letter),
-        option("ccpa", "CCPA", person?.letter))),
+      el("input", { type: "hidden", name: "letter", value: "generic" }),
+      el("p", { class: "meta" }, "A site in the United States is asked under United States privacy law. If your state has its own consumer privacy law, the letter names that law. A site in the UK or EU is asked under the GDPR. A site in Canada is asked under PIPEDA."),
     ),
     el("div", { class: "row" },
       el("button", { class: "btn", type: "submit" }, person ? "Save" : "Add this person"),
@@ -341,7 +339,7 @@ function viewPersonForm(person) {
   });
   main.replaceChildren(
     el("h1", {}, person ? person.fullName : "Add a person"),
-    el("p", { class: "lede" }, "These details stay on this computer. A removal letter uses your name and the other details that site asks for. Your phone number is included only when that site asks for it. When a site asks for an email address, the letter names DmitryPolonsky@hotmail.com and no other address. A Social Security number is never included."),
+    el("p", { class: "lede" }, "These details stay on this computer. A removal letter uses your name and the other details that site asks for. Your phone number is included only when that site asks for it. When a site asks for an email address, the letter names DmitryPolonsky@hotmail.com and no other address. A Social Security number is never included. The law quoted in the letter is the law of the site's country."),
     form,
   );
 }

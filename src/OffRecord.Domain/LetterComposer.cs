@@ -62,7 +62,7 @@ public static class LetterComposer
             "Please delete the personal information you hold about me",
             "and stop selling, sharing, or publishing it.",
             "",
-            Statute(person.Letter),
+            Statute(person, broker),
             "",
             asked.Count == 0
                 ? "This letter gives my name only."
@@ -131,15 +131,84 @@ public static class LetterComposer
         }
     }
 
-    private static string Statute(LetterKind letter) => letter switch
+    private static string Statute(Person person, Broker broker)
     {
-        LetterKind.Gdpr =>
-            "This is a request under Article 17 of the UK and EU GDPR (right to erasure), and under any other privacy law that applies.",
-        LetterKind.Ccpa =>
-            "This is a request under the California Consumer Privacy Act and the California Privacy Rights Act (right to delete), and under any other privacy law that applies.",
-        _ =>
-            "This is a request under the GDPR right to erasure, the CCPA/CPRA right to delete, and any other privacy law that applies.",
-    };
+        var region = (broker.Region ?? "").Trim().ToLowerInvariant();
+        if (IsUkOrEu(region))
+        {
+            return "This is a request under Article 17 of the UK and EU GDPR (right to erasure), and under any other privacy law that applies.";
+        }
+
+        if (region is "ca" or "canada")
+        {
+            return "This is a request under Canada's Personal Information Protection and Electronic Documents Act (PIPEDA), and under the privacy law of my province.";
+        }
+
+        if (region is "au" or "australia")
+        {
+            return "This is a request under the Australian Privacy Act 1988, and under any other privacy law that applies.";
+        }
+
+        if (region is "ch" or "switzerland")
+        {
+            return "This is a request under the Swiss Federal Act on Data Protection, and under any other privacy law that applies.";
+        }
+
+        if (region is "us" or "usa" or "united states" or "united states of america" or "" or "global")
+        {
+            return UnitedStatesStatute(person);
+        }
+
+        return "This is a request to delete the personal information you hold about me, under the privacy law that applies where you operate and where I live.";
+    }
+
+    private static string UnitedStatesStatute(Person person)
+    {
+        var stateLaw = StatePrivacyLaw(person.Region);
+        if (stateLaw is null && person.Letter == LetterKind.Ccpa)
+        {
+            stateLaw = "the California Consumer Privacy Act and the California Privacy Rights Act";
+        }
+
+        return stateLaw is null
+            ? "This is a request under United States privacy law, including the consumer privacy law of the state where I live, and under any other privacy law that applies."
+            : $"This is a request under United States privacy law, including {stateLaw}, and under any other privacy law that applies.";
+    }
+
+    private static string? StatePrivacyLaw(string? region)
+    {
+        var key = (region ?? "").Trim().ToLowerInvariant().TrimEnd('.');
+        return key switch
+        {
+            "ca" or "california" => "the California Consumer Privacy Act and the California Privacy Rights Act",
+            "co" or "colorado" => "the Colorado Privacy Act",
+            "ct" or "connecticut" => "the Connecticut Data Privacy Act",
+            "de" or "delaware" => "the Delaware Personal Data Privacy Act",
+            "fl" or "florida" => "the Florida Digital Bill of Rights",
+            "ia" or "iowa" => "the Iowa Consumer Data Protection Act",
+            "in" or "indiana" => "the Indiana Consumer Data Protection Act",
+            "ky" or "kentucky" => "the Kentucky Consumer Data Protection Act",
+            "md" or "maryland" => "the Maryland Online Data Privacy Act",
+            "mn" or "minnesota" => "the Minnesota Consumer Data Privacy Act",
+            "mt" or "montana" => "the Montana Consumer Data Privacy Act",
+            "ne" or "nebraska" => "the Nebraska Data Privacy Act",
+            "nh" or "new hampshire" => "the New Hampshire Data Privacy Act",
+            "nj" or "new jersey" => "the New Jersey Data Privacy Act",
+            "or" or "oregon" => "the Oregon Consumer Privacy Act",
+            "ri" or "rhode island" => "the Rhode Island Data Transparency and Privacy Protection Act",
+            "tn" or "tennessee" => "the Tennessee Information Protection Act",
+            "tx" or "texas" => "the Texas Data Privacy and Security Act",
+            "ut" or "utah" => "the Utah Consumer Privacy Act",
+            "va" or "virginia" => "the Virginia Consumer Data Protection Act",
+            _ => null,
+        };
+    }
+
+    private static bool IsUkOrEu(string region) => region is
+        "gb" or "uk" or "eu" or "eea"
+        or "at" or "be" or "bg" or "hr" or "cy" or "cz" or "dk" or "ee" or "fi" or "fr" or "de"
+        or "gr" or "el" or "hu" or "ie" or "it" or "lv" or "lt" or "lu" or "mt" or "nl" or "pl"
+        or "pt" or "ro" or "sk" or "si" or "es" or "se" or "no" or "is" or "li";
 
     private static void Add(List<string> lines, string label, string? value, bool allowPhone)
     {

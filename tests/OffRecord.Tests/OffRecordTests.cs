@@ -92,6 +92,18 @@ public class LetterTests
         var hidden = LetterComposer.Compose(person with { Address = "123-45-6789" }, broker with { AsksFor = ["street_address", "ssn"] }, "jane@example.com");
         Assert.DoesNotContain("123-45-6789", hidden.Body);
         Assert.Contains("delete", letter.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("United States privacy law", letter.Body);
+        Assert.Contains("Rhode Island Data Transparency and Privacy Protection Act", letter.Body);
+        Assert.DoesNotContain("Article 17", letter.Body);
+        Assert.DoesNotContain("UK and EU", letter.Body);
+        var forced = LetterComposer.Compose(person with { Letter = LetterKind.Gdpr }, broker, "jane@example.com");
+        Assert.Contains("United States privacy law", forced.Body);
+        Assert.DoesNotContain("Article 17", forced.Body);
+        var britain = LetterComposer.Compose(person, broker with { Region = "gb" }, "jane@example.com");
+        Assert.Contains("Article 17 of the UK and EU GDPR", britain.Body);
+        var canada = LetterComposer.Compose(person with { Region = null }, broker with { Region = "ca" }, "jane@example.com");
+        Assert.Contains("PIPEDA", canada.Body);
+        Assert.DoesNotContain("United States", canada.Body);
         Assert.Equal("privacy@spokeo.com", letter.To);
         Assert.Throws<InvalidOperationException>(() => LetterComposer.Compose(person with { FirstName = "Jane\nBcc: evil@example.com" }, broker, "jane@example.com"));
     }
@@ -152,6 +164,8 @@ public class CatalogAndStoreTests
         Assert.Contains(LetterComposer.RequestedContactEmail, stored.Body);
         Assert.DoesNotContain("jane.doe@example.com", stored.Body);
         Assert.Contains("Spokeo", stored.Body);
+        Assert.Contains("United States privacy law", stored.Body);
+        Assert.DoesNotContain("Article 17", stored.Body);
         var draft = Directory.GetFiles(Path.Combine(home, "drafts"), "*.eml").Single();
         Assert.Contains("X-Unsent: 1", File.ReadAllText(draft));
         var noted = removals.Confirm(stored.Id, confirmed: false, note: "The mailbox rejected the address.");
