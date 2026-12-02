@@ -74,7 +74,7 @@ pwsh src/OffRecord.Windows/bin/Debug/net8.0/playwright.ps1 install chromium
 
 `pwsh` is PowerShell 7. On Windows, the `powershell` command above is enough. The download goes to Playwright's browser folder for your user account, not into this repository. A Release build uses `bin\Release\net8.0\playwright.ps1` instead of `Debug`. The same script is also in `src/OffRecord.Api/bin/Debug/net8.0/` after an API build.
 
-If Chromium is missing, the check still runs. It downloads the page without a browser, and the report says that it did. Install Chromium and run the check again when you want the rendered page.
+If that Chromium is missing, the check uses Chromium, Chrome, or Edge already installed on the computer. It does not use the window you browse in. It opens a separate headless window. If none of those can start, the check downloads the page without a browser, and the report says that it did. A site often answers 403 to that download. Install Playwright's Chromium, restart OffRecord, and run the check again when you want the rendered page.
 
 The browser is only allowed to open public `https` pages. A request that leaves that, including a redirect to this computer, is dropped and the broker stays **not checked**.
 

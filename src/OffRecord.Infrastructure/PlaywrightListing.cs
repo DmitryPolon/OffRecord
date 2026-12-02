@@ -134,15 +134,38 @@ public sealed class PlaywrightSession : IRenderedPage, IAsyncDisposable
             try
             {
                 playwright = await Playwright.CreateAsync();
-                browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
-                return browser;
             }
             catch (PlaywrightException exception)
             {
                 Unavailable = true;
-                Console.WriteLine($"Playwright Chromium is not available ({Trim(exception.Message)}). Name checks will use a plain download.");
+                Console.WriteLine($"Playwright could not start ({Trim(exception.Message)}). Name checks will use a plain download.");
                 return null;
             }
+
+            PlaywrightException? last = null;
+            foreach (var (channel, label) in Browsers)
+            {
+                try
+                {
+                    var options = new BrowserTypeLaunchOptions { Headless = true };
+                    if (channel is not null)
+                    {
+                        options.Channel = channel;
+                    }
+
+                    browser = await playwright.Chromium.LaunchAsync(options);
+                    Console.WriteLine($"Name checks are using {label}.");
+                    return browser;
+                }
+                catch (PlaywrightException exception)
+                {
+                    last = exception;
+                }
+            }
+
+            Unavailable = true;
+            Console.WriteLine($"No Chromium browser could be launched ({Trim(last?.Message ?? "unknown error")}). Name checks will use a plain download.");
+            return null;
         }
         finally
         {
@@ -180,6 +203,14 @@ public sealed class PlaywrightSession : IRenderedPage, IAsyncDisposable
     }
 
     private static readonly Regex CookieButton = new("^(accept all|accept cookies|allow all|allow cookies|got it)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly (string? Channel, string Label)[] Browsers =
+    [
+        (null, "Playwright's Chromium"),
+        ("chromium", "the Chromium installed on this computer"),
+        ("chrome", "the Chrome installed on this computer"),
+        ("msedge", "the Edge installed on this computer"),
+    ];
 }
 
 public sealed class BrowserListingProbe(IRenderedPage pages, HttpBrokerListingProbe http) : IBrokerListingProbe
