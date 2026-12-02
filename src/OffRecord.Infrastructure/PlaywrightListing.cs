@@ -11,6 +11,8 @@ public interface IRenderedPage
 {
     bool Unavailable { get; }
 
+    string? Failure => null;
+
     Task<RenderedPage?> OpenAsync(Uri url, CancellationToken cancellationToken);
 }
 
@@ -22,6 +24,8 @@ public sealed class PlaywrightSession : IRenderedPage, IAsyncDisposable
     private IBrowser? browser;
 
     public bool Unavailable { get; private set; }
+
+    public string? Failure { get; private set; }
 
     public async Task<RenderedPage?> OpenAsync(Uri url, CancellationToken cancellationToken)
     {
@@ -138,12 +142,13 @@ public sealed class PlaywrightSession : IRenderedPage, IAsyncDisposable
             catch (PlaywrightException exception)
             {
                 Unavailable = true;
-                Console.WriteLine($"Playwright could not start ({Trim(exception.Message)}). Name checks will use a plain download.");
+                Failure = $"Playwright could not start ({Trim(exception.Message)}).";
+                Console.WriteLine($"{Failure} Name checks will use a plain download.");
                 return null;
             }
 
             PlaywrightException? last = null;
-            foreach (var (channel, label) in Browsers)
+            foreach (var (channel, executable, label) in BrowserCandidates())
             {
                 try
                 {
@@ -151,6 +156,11 @@ public sealed class PlaywrightSession : IRenderedPage, IAsyncDisposable
                     if (channel is not null)
                     {
                         options.Channel = channel;
+                    }
+
+                    if (executable is not null)
+                    {
+                        options.ExecutablePath = executable;
                     }
 
                     browser = await playwright.Chromium.LaunchAsync(options);
@@ -164,7 +174,8 @@ public sealed class PlaywrightSession : IRenderedPage, IAsyncDisposable
             }
 
             Unavailable = true;
-            Console.WriteLine($"No Chromium browser could be launched ({Trim(last?.Message ?? "unknown error")}). Name checks will use a plain download.");
+            Failure = $"No browser could be launched ({Trim(last?.Message ?? "it is not installed")}). Close OffRecord, run powershell -File playwright.ps1 install chromium from the build folder, and start it again.";
+            Console.WriteLine($"{Failure} Name checks will use a plain download.");
             return null;
         }
         finally
@@ -204,19 +215,41 @@ public sealed class PlaywrightSession : IRenderedPage, IAsyncDisposable
 
     private static readonly Regex CookieButton = new("^(accept all|accept cookies|allow all|allow cookies|got it)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly (string? Channel, string Label)[] Browsers =
-    [
-        (null, "Playwright's Chromium"),
-        ("chromium", "the Chromium installed on this computer"),
-        ("chrome", "the Chrome installed on this computer"),
-        ("msedge", "the Edge installed on this computer"),
-    ];
+    private static IEnumerable<(string? Channel, string? Executable, string Label)> BrowserCandidates()
+    {
+        yield return (null, null, "Playwright's Chromium");
+        yield return ("chromium", null, "the Chromium installed on this computer");
+        yield return ("chrome", null, "the Chrome installed on this computer");
+        yield return ("msedge", null, "the Edge installed on this computer");
+        if (!OperatingSystem.IsWindows())
+        {
+            yield break;
+        }
+
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var paths = new[]
+        {
+            Path.Combine(local, "Chromium", "Application", "chrome.exe"),
+            Path.Combine(local, "Google", "Chrome", "Application", "chrome.exe"),
+            @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        };
+        foreach (var path in paths)
+        {
+            if (File.Exists(path))
+            {
+                yield return (null, path, path);
+            }
+        }
+    }
 }
 
 public sealed class BrowserListingProbe(IRenderedPage pages, HttpBrokerListingProbe http) : IBrokerListingProbe
 {
     public ListingEngine Engine => pages.Unavailable
-        ? new ListingEngine("http", "Playwright Chromium is not installed, so name checks use a plain download. From the build folder run: pwsh playwright.ps1 install chromium")
+        ? new ListingEngine("http", pages.Failure ?? "Playwright Chromium is not installed, so name checks use a plain download. From the build folder run: pwsh playwright.ps1 install chromium")
         : new ListingEngine("playwright", "Name-search pages open in Chromium. A site that asks for a captcha, an account, or a payment stays not checked.");
 
     public async Task<ListingCheck> CheckAsync(Person person, Broker broker, CancellationToken cancellationToken)
@@ -232,7 +265,7 @@ public sealed class BrowserListingProbe(IRenderedPage pages, HttpBrokerListingPr
         {
             var plain = await http.CheckAsync(person, broker, cancellationToken);
             var detail = pages.Unavailable
-                ? $"Playwright Chromium is not installed, so this was a plain download. {plain.Detail}"
+                ? $"{pages.Failure ?? "Playwright Chromium is not installed"}, so this was a plain download. {plain.Detail}"
                 : plain.Detail;
             return new ListingCheck(plain.Result, detail, plain.CheckedUrl);
         }

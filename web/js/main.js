@@ -311,10 +311,12 @@ async function render() {
     else if (route === "/people/new") viewPersonForm(null);
     else if (route === "/brokers") await viewBrokers();
     else if (route === "/opt-out") await viewOptOut();
-    else if (/^\/opt-out\/[0-9a-f-]+$/i.test(route)) await viewNewReport(route.split("/")[2], optOutCheck(route.split("/")[2]));
+    else if (/^\/opt-out\/[0-9a-f-]+\/new$/i.test(route)) await viewNewReport(route.split("/")[2], { ...optOutCheck(route.split("/")[2]), force: true });
+    else if (/^\/opt-out\/[0-9a-f-]+$/i.test(route)) await openSavedOrCheck(route.split("/")[2], optOutCheck(route.split("/")[2]));
     else if (route === "/mail") await viewMail();
     else if (/^\/people\/[0-9a-f-]+$/i.test(route)) await viewPerson(route.split("/")[2]);
-    else if (/^\/people\/[0-9a-f-]+\/report$/i.test(route)) await viewNewReport(route.split("/")[2]);
+    else if (/^\/people\/[0-9a-f-]+\/report\/new$/i.test(route)) await viewNewReport(route.split("/")[2], { force: true });
+    else if (/^\/people\/[0-9a-f-]+\/report$/i.test(route)) await openSavedOrCheck(route.split("/")[2]);
     else if (/^\/reports\/[0-9a-f-]+$/i.test(route)) await viewReport(route.split("/")[2]);
     else if (/^\/removals\/[0-9a-f-]+$/i.test(route)) await viewLetter(route.split("/")[2]);
     else main.replaceChildren(banner("That page is not part of OffRecord.", "error"));
@@ -345,6 +347,7 @@ async function viewDesk() {
   main.replaceChildren(
     el("h1", {}, "Desk"),
     el("p", { class: "lede" }, "A report asks each people-search site whether this person is listed. The check runs in the service. The page shows the answer. A later re-run checks again, and the letters stay on file."),
+    ...(desk.otherDataDirectory ? [banner(`This window opened an empty file in ${desk.dataDirectory}. The earlier file is in ${desk.otherDataDirectory}.`, "error")] : []),
     desk.armed
       ? banner("Sending is armed. A re-run will email brokers that are still marked listed.")
       : banner(`Sending is off. Removal requests are saved ${desk.delivery === "gmail" ? "in Gmail drafts for you to send" : desk.delivery === "outbox" ? "as drafts on this computer for you to send" : "only after you arm SMTP"}.`),
@@ -488,8 +491,8 @@ async function viewPerson(id) {
     el("h1", {}, person.fullName),
     el("p", { class: "lede" }, person.emails.join(" · ")),
     el("div", { class: "row" },
-      el("a", { class: "btn", href: `#/people/${id}/report` }, "Check who has them listed"),
-      el("a", { class: "btn secondary", href: `#/opt-out/${id}` }, "Check the opt-out list"),
+      el("a", { class: "btn", href: `#/people/${id}/report` }, file.reports.some((report) => report.scope !== "optout") ? "Open the last check" : "Check who has them listed"),
+      el("a", { class: "btn secondary", href: `#/opt-out/${id}` }, file.reports.some((report) => report.scope === "optout") ? "Open the opt-out check" : "Check the opt-out list"),
       el("a", { class: "btn secondary", href: `#/people/${id}` , onclick: (event) => { event.preventDefault(); viewPersonForm(person); } }, "Edit details")),
     el("h2", {}, "Re-run"),
     el("p", { class: "meta" }, "The first check runs when you ask for it. A re-run checks the same sites again and emails a broker only when sending is armed."),
@@ -500,7 +503,7 @@ async function viewPerson(id) {
     el("h2", {}, "Reports"),
     file.reports.length
       ? el("ul", {}, [...file.reports].reverse().map((report) => el("li", {},
-          el("a", { href: `#/reports/${report.id}` }, `${when(report.searchedAt)} · ${report.trigger} · ${report.listed} listed`))))
+          el("a", { href: `#/reports/${report.id}` }, `${when(report.searchedAt)} · ${report.scope === "optout" ? "opt-out list" : "broker catalog"} · ${report.listed} listed`))))
       : el("p", {}, "No reports yet."),
     privacyBlock(person, privacy),
   );
@@ -603,6 +606,18 @@ async function viewOptOut() {
       note.text ? el("div", { class: "optout-note" }, note.text) : null,
       (note.links || []).slice(0, 8).map((link) => el("div", {}, el("a", { href: link.url, target: "_blank", rel: "noreferrer" }, link.label || link.url))))),
   );
+}
+
+async function openSavedOrCheck(personId, options = {}) {
+  const scope = options.kind === "optout" ? "optout" : "catalog";
+  const reports = await api(`/api/people/${personId}/reports?scope=${scope}`);
+  const latest = reports.at(-1);
+  if (latest) {
+    await viewReport(latest.id);
+    return;
+  }
+
+  await viewNewReport(personId, options);
 }
 
 async function viewNewReport(personId, options = {}) {
@@ -985,6 +1000,7 @@ async function viewReport(id) {
     el("h1", {}, when(report.searchedAt)),
     el("p", { class: "lede" }, `${report.scope === "optout" ? "Opt-out list. " : ""}${report.trigger === "scheduled" ? "Scheduled re-run" : "Report"}. ${report.listed} listed, ${report.notListed} not listed, ${report.notChecked} not checked.`),
     el("div", { class: "row" },
+      el("a", { class: "btn", href: report.scope === "optout" ? `#/opt-out/${report.personId}/new` : `#/people/${report.personId}/report/new` }, "Check again"),
       el("button", { class: "btn secondary", type: "button", onclick: () => preview().catch((error) => previewBox.replaceChildren(banner(error.message, "error"))) }, "Read the letters"),
       el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests"),
       el("button", { class: "btn", type: "button", onclick: () => removeListed().catch((error) => main.prepend(banner(error.message, "error"))) }, "Remove all listed")),

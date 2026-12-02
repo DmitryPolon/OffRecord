@@ -376,10 +376,19 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
 
     public IReadOnlyList<SearchReport> ListReports(Guid personId, string scope = "catalog") => Locked(connection =>
     {
+        var wanted = string.IsNullOrWhiteSpace(scope) ? "catalog" : scope.Trim().ToLowerInvariant();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM search_reports WHERE person_id = $id AND IFNULL(scope, 'catalog') = $scope ORDER BY searched_at";
+        if (wanted == "all")
+        {
+            command.CommandText = "SELECT * FROM search_reports WHERE person_id = $id ORDER BY searched_at";
+        }
+        else
+        {
+            command.CommandText = "SELECT * FROM search_reports WHERE person_id = $id AND IFNULL(scope, 'catalog') = $scope ORDER BY searched_at";
+            command.Parameters.AddWithValue("$scope", wanted);
+        }
+
         command.Parameters.AddWithValue("$id", personId.ToString());
-        command.Parameters.AddWithValue("$scope", string.IsNullOrWhiteSpace(scope) ? "catalog" : scope);
         using var reader = command.ExecuteReader();
         var reports = new List<SearchReport>();
         while (reader.Read())

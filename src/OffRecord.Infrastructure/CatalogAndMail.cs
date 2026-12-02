@@ -34,6 +34,46 @@ public static class OffRecordPaths
         return windowsDriveReady ? WindowsHome : fallback;
     }
 
+    public static string? OtherHomeWithData(string current)
+    {
+        var currentFull = Path.GetFullPath(current);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var candidates = new[]
+        {
+            WindowsHome,
+            string.IsNullOrWhiteSpace(local) ? "" : Path.Combine(local, "OffRecord"),
+        };
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(candidate);
+            }
+            catch (Exception)
+            {
+                continue;
+            }
+
+            if (string.Equals(full, currentFull, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (File.Exists(Path.Combine(full, "offrecord.db")))
+            {
+                return full;
+            }
+        }
+
+        return null;
+    }
+
     private static string LocalFallback()
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

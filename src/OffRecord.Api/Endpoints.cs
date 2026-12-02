@@ -22,6 +22,7 @@ public static class ApiEndpoints
                 armed = settings.Armed,
                 delivery = settings.PlacesInGmail ? "gmail" : Parsing.DeliveryName(settings.Delivery),
                 dataDirectory = database.DataDirectory,
+                otherDataDirectory = desk.People().Count == 0 ? OffRecordPaths.OtherHomeWithData(database.DataDirectory) : null,
                 people = desk.People().Select(PersonCard),
             });
         });
@@ -195,7 +196,7 @@ public static class ApiEndpoints
             var history = cases.History(id);
             return Results.Ok(new
             {
-                reports = reports.List(id).Select(ReportJson),
+                reports = reports.List(id, "all").Select(ReportJson),
                 brokers = history.Select(row => new
                 {
                     broker = BrokerJson(row.Broker),

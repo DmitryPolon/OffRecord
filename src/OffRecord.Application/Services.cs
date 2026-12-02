@@ -318,7 +318,13 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
     public IReadOnlyList<SearchReport> List(Guid personId, string? scope = null)
     {
         _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
-        return database.ListReports(personId, scope == "optout" ? "optout" : "catalog");
+        var wanted = string.IsNullOrWhiteSpace(scope) ? "catalog" : scope.Trim().ToLowerInvariant();
+        if (wanted is not ("catalog" or "optout" or "all"))
+        {
+            wanted = "catalog";
+        }
+
+        return database.ListReports(personId, wanted);
     }
 
     private IReadOnlyList<SearchFinding> Normalize(IReadOnlyList<FindingInput> findings)
@@ -885,11 +891,18 @@ public sealed class DashboardService(IOffRecordDatabase database, IClock clock)
     {
         return database.ListSchedules().Select(row =>
         {
-            var latest = database.LatestReport(row.Person.Id);
+            var catalog = database.LatestReport(row.Person.Id, "catalog");
+            var optOut = database.LatestReport(row.Person.Id, "optout");
+            var latestAt = catalog?.SearchedAt;
+            if (optOut is not null && (latestAt is null || optOut.SearchedAt > latestAt))
+            {
+                latestAt = optOut.SearchedAt;
+            }
+
             return new DeskPerson(
                 row.Person,
-                latest?.SearchedAt,
-                latest?.Listed.Count() ?? 0,
+                latestAt,
+                (catalog?.Listed.Count() ?? 0) + (optOut?.Listed.Count() ?? 0),
                 row.Schedule.Enabled,
                 Parsing.FrequencyName(row.Schedule.Frequency),
                 ScheduleMath.NextRun(row.Schedule, clock.Today, row.LastSlot));
@@ -907,7 +920,7 @@ public sealed class CaseFileService(IOffRecordDatabase database)
     public IReadOnlyList<BrokerHistory> History(Guid personId)
     {
         _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
-        var reports = database.ListReports(personId);
+        var reports = database.ListReports(personId, "all");
         var removals = database.ListRemovals(personId, null);
         var brokers = database.ListBrokers().ToDictionary(broker => broker.Id, StringComparer.OrdinalIgnoreCase);
         var ids = reports.SelectMany(report => report.Findings.Select(finding => finding.BrokerId))
