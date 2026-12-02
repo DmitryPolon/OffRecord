@@ -28,6 +28,12 @@ public static class OffRecordHost
             Console.WriteLine($"Imported {imported} brokers.");
         }
 
+        var optOut = new OptOutCatalogImporter(database).ImportCurrent();
+        if (optOut > 0)
+        {
+            Console.WriteLine($"Imported {optOut} opt-out sites.");
+        }
+
         builder.Services.AddSingleton<IOffRecordDatabase>(database);
         builder.Services.AddSingleton<ISecretProtector>(_ => new FileSecretProtector(home));
         builder.Services.AddSingleton<IClock, SystemClock>();

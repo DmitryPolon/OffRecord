@@ -109,15 +109,29 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         EnsureColumn(connection, "search_findings", "removal_requested", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn(connection, "brokers", "search_url", "TEXT");
         EnsureColumn(connection, "brokers", "asks_for", "TEXT");
+        EnsureColumn(connection, "brokers", "roster", "TEXT");
         EnsureColumn(connection, "people", "letter_email", "TEXT");
+        EnsureColumn(connection, "search_reports", "scope", "TEXT");
     });
 
-    public int CountBrokers() => Locked(connection => ScalarInt(connection, "SELECT COUNT(*) FROM brokers"));
+    public int CountBrokers() => Locked(connection => ScalarInt(connection, "SELECT COUNT(*) FROM brokers WHERE IFNULL(roster, 'catalog') = 'catalog'"));
 
     public void ReplaceSeedBrokers(IReadOnlyList<Broker> brokers) => Locked(connection =>
     {
         using var transaction = connection.BeginTransaction();
-        Execute(connection, "DELETE FROM brokers WHERE custom = 0");
+        Execute(connection, "DELETE FROM brokers WHERE custom = 0 AND IFNULL(roster, 'catalog') = 'catalog'");
+        foreach (var broker in brokers)
+        {
+            InsertBroker(connection, broker);
+        }
+
+        transaction.Commit();
+    });
+
+    public void ReplaceOptOutBrokers(IReadOnlyList<Broker> brokers) => Locked(connection =>
+    {
+        using var transaction = connection.BeginTransaction();
+        Execute(connection, "DELETE FROM brokers WHERE IFNULL(roster, 'catalog') = 'optout'");
         foreach (var broker in brokers)
         {
             InsertBroker(connection, broker);
@@ -258,14 +272,15 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO search_reports (id, person_id, searched_at, slot_date, trigger)
-            VALUES ($id, $person, $at, $slot, $trigger)
+            INSERT INTO search_reports (id, person_id, searched_at, slot_date, trigger, scope)
+            VALUES ($id, $person, $at, $slot, $trigger, $scope)
             """;
         command.Parameters.AddWithValue("$id", report.Id.ToString());
         command.Parameters.AddWithValue("$person", report.PersonId.ToString());
         command.Parameters.AddWithValue("$at", report.SearchedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$slot", report.SlotDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? (object)DBNull.Value);
         command.Parameters.AddWithValue("$trigger", Parsing.ReportTriggerName(report.Trigger));
+        command.Parameters.AddWithValue("$scope", string.IsNullOrWhiteSpace(report.Scope) ? "catalog" : report.Scope);
         command.ExecuteNonQuery();
         foreach (var finding in report.Findings)
         {
@@ -359,11 +374,12 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         return report with { Findings = LoadFindings(connection, id) };
     });
 
-    public IReadOnlyList<SearchReport> ListReports(Guid personId) => Locked(connection =>
+    public IReadOnlyList<SearchReport> ListReports(Guid personId, string scope = "catalog") => Locked(connection =>
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM search_reports WHERE person_id = $id ORDER BY searched_at";
+        command.CommandText = "SELECT * FROM search_reports WHERE person_id = $id AND IFNULL(scope, 'catalog') = $scope ORDER BY searched_at";
         command.Parameters.AddWithValue("$id", personId.ToString());
+        command.Parameters.AddWithValue("$scope", string.IsNullOrWhiteSpace(scope) ? "catalog" : scope);
         using var reader = command.ExecuteReader();
         var reports = new List<SearchReport>();
         while (reader.Read())
@@ -375,11 +391,12 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         return reports.Select(report => report with { Findings = LoadFindings(connection, report.Id) }).ToList();
     });
 
-    public SearchReport? LatestReport(Guid personId) => Locked(connection =>
+    public SearchReport? LatestReport(Guid personId, string scope = "catalog") => Locked(connection =>
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM search_reports WHERE person_id = $id ORDER BY searched_at DESC LIMIT 1";
+        command.CommandText = "SELECT * FROM search_reports WHERE person_id = $id AND IFNULL(scope, 'catalog') = $scope ORDER BY searched_at DESC LIMIT 1";
         command.Parameters.AddWithValue("$id", personId.ToString());
+        command.Parameters.AddWithValue("$scope", string.IsNullOrWhiteSpace(scope) ? "catalog" : scope);
         using var reader = command.ExecuteReader();
         if (!reader.Read())
         {
@@ -644,8 +661,8 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO brokers (id, name, email, website, opt_out_url, search_url, region, category, custom, asks_for)
-            VALUES ($id, $name, $email, $website, $opt, $search, $region, $category, $custom, $asks)
+            INSERT INTO brokers (id, name, email, website, opt_out_url, search_url, region, category, custom, asks_for, roster)
+            VALUES ($id, $name, $email, $website, $opt, $search, $region, $category, $custom, $asks, $roster)
             """;
         command.Parameters.AddWithValue("$id", broker.Id);
         command.Parameters.AddWithValue("$name", broker.Name);
@@ -657,6 +674,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         command.Parameters.AddWithValue("$category", broker.Category);
         command.Parameters.AddWithValue("$custom", broker.Custom ? 1 : 0);
         command.Parameters.AddWithValue("$asks", broker.AsksFor.Count == 0 ? DBNull.Value : string.Join(",", broker.AsksFor));
+        command.Parameters.AddWithValue("$roster", string.IsNullOrWhiteSpace(broker.Roster) ? "catalog" : broker.Roster);
         command.ExecuteNonQuery();
     }
 
@@ -705,6 +723,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         Region = reader.GetString(reader.GetOrdinal("region")),
         Category = reader.GetString(reader.GetOrdinal("category")),
         Custom = reader.GetInt32(reader.GetOrdinal("custom")) == 1,
+        Roster = ReadString(reader, "roster") ?? "catalog",
         AsksFor = ReadAsks(reader),
     };
 
@@ -729,6 +748,7 @@ public sealed class SqliteOffRecordDatabase : IOffRecordDatabase
         SearchedAt = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("searched_at")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
         SlotDate = ReadDate(reader, "slot_date"),
         Trigger = reader.GetString(reader.GetOrdinal("trigger")) == "scheduled" ? ReportTrigger.Scheduled : ReportTrigger.Manual,
+        Scope = ReadString(reader, "scope") ?? "catalog",
         Findings = [],
     };
 

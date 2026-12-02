@@ -91,6 +91,7 @@ public interface IOffRecordDatabase
     string DataDirectory { get; }
     int CountBrokers();
     void ReplaceSeedBrokers(IReadOnlyList<Broker> brokers);
+    void ReplaceOptOutBrokers(IReadOnlyList<Broker> brokers);
     IReadOnlyList<Broker> ListBrokers();
     Broker? FindBroker(string id);
     void AddBroker(Broker broker);
@@ -108,8 +109,8 @@ public interface IOffRecordDatabase
     void UpdateFinding(Guid reportId, string brokerId, FindingResult result, string detail);
     void SetRemovalRequested(Guid reportId, string brokerId, bool requested);
     SearchReport? FindReport(Guid id);
-    IReadOnlyList<SearchReport> ListReports(Guid personId);
-    SearchReport? LatestReport(Guid personId);
+    IReadOnlyList<SearchReport> ListReports(Guid personId, string scope = "catalog");
+    SearchReport? LatestReport(Guid personId, string scope = "catalog");
 
     void SaveRemoval(RemovalRequest request);
     RemovalRequest? FindRemoval(Guid id);

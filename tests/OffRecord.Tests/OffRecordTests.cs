@@ -187,6 +187,39 @@ public class CatalogAndStoreTests
         var again = await schedules.RunDueAsync(CancellationToken.None);
         Assert.Equal(0, again);
     }
+
+    [Fact]
+    public async Task The_opt_out_list_checks_apart_from_the_broker_catalog()
+    {
+        var optOut = OptOutCatalogImporter.ReadCatalog();
+        var spokeo = Assert.Single(optOut, broker => broker.Id == "optout-spokeo");
+        Assert.Equal("optout", spokeo.Roster);
+        Assert.Equal("https://www.spokeo.com/{first}-{last}/{region}/{city}", spokeo.SearchUrl);
+        Assert.Equal("privacy@spokeo.com", spokeo.Email);
+        Assert.Contains(optOut, broker => broker.Id == "optout-beenverified" && broker.SearchUrl is not null);
+        Assert.DoesNotContain(BrokerCatalogImporter.ReadCatalog(), broker => broker.Id.StartsWith("optout-", StringComparison.Ordinal));
+        Assert.Contains(BrokerCatalogImporter.ReadCatalog(), broker => broker.Id == "spokeo" && broker.Roster == "catalog");
+
+        var home = Path.Combine(Path.GetTempPath(), "offrecord-tests", Guid.NewGuid().ToString("N"));
+        var database = new SqliteOffRecordDatabase(Path.Combine(home, "offrecord.db"));
+        database.Migrate();
+        var catalog = BrokerCatalogImporter.ReadCatalog();
+        database.ReplaceSeedBrokers(catalog);
+        database.ReplaceOptOutBrokers(optOut);
+        database.ReplaceSeedBrokers(catalog);
+        Assert.Equal(optOut.Count, database.ListBrokers().Count(broker => broker.Roster == "optout"));
+        Assert.Contains(database.ListBrokers(), broker => broker.Id == "spokeo" && broker.Roster == "catalog");
+
+        var people = new PeopleService(database);
+        var reports = new ReportService(database, new TestClock(new DateOnly(2026, 5, 4)), new ScriptedProbe());
+        var person = people.Save(null, new PersonInput("Jane", "Doe", ["jane.doe@example.com"], null, "Providence", "RI", null, "USA", null, null, "generic", "privacy-contact@example.com"));
+        var report = await reports.CheckAsync(person.Id, ReportTrigger.Manual, null, null, CancellationToken.None, "optout");
+        Assert.Equal("optout", report.Scope);
+        Assert.Contains(report.Findings, finding => finding.BrokerId == "optout-spokeo");
+        Assert.DoesNotContain(report.Findings, finding => finding.BrokerId == "spokeo");
+        Assert.Empty(database.ListReports(person.Id));
+        Assert.Single(database.ListReports(person.Id, "optout"));
+    }
 }
 
 public class BoundaryTests

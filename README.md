@@ -4,6 +4,8 @@ OffRecord keeps a private record of data-broker searches and the removal letters
 
 A report checks the name-search pages in [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`, checked on 23 November 2026. The file imported here is `data/catalog.json`, which keeps each broker's removal page and removal email from that file. A sample of the broker list, the unsubscribe addresses that appear in [digisamroc/eraser](https://github.com/digisamroc/eraser) `data/brokers.yaml`, is kept as well. You run the first report yourself, the letter you send is saved word for word, and you can turn on a later re-run.
 
+The Opt-out page is a separate list, [Yael Writes's Big Ass Data Broker Opt-Out List](https://github.com/yaelwrites/big-ass-data-broker-opt-out-list). It uses the same name check, the same checkboxes, and the same removal letters. Those sites are not mixed into the broker catalog, and a check of that list does not replace the catalog report.
+
 You do not need to install or run the Go version to use this.
 
 This repository does not contain a mailbox password, an encryption key, a database, or a person's report. Those stay in the data folder on the computer that runs the app. The service listens only on localhost.
@@ -120,3 +122,5 @@ SQLite ships inside the program. You do not install it, and you do not run SQL S
 ## Credit
 
 The idea for OffRecord did not come from another project. A sample of the broker list did. Unsubscribe and removal addresses that appear in [digisamroc/eraser](https://github.com/digisamroc/eraser) `data/brokers.yaml` are included. The name-search pages and the rest of the removal pages come from [cvs0/data-brokers-list](https://github.com/cvs0/data-brokers-list) `data/v4/brokers.json`. That repository is MIT-licensed. Its sources keep their own terms: PersProtect is CC BY 4.0, The Markup / CalMatters data is Apache 2.0, and the California Privacy Protection Agency broker registry keeps its own terms. Thank you to digisamroc and to cvs0 for publishing the lists.
+
+The Opt-out page uses [Yael Writes's Big Ass Data Broker Opt-Out List](https://github.com/yaelwrites/big-ass-data-broker-opt-out-list), last updated 31 October 2026. That list is CC BY-NC-SA 4.0. Thank you to Yael Writes for publishing it.

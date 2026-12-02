@@ -73,7 +73,7 @@ function categoriesIn(brokers) {
   return ordered;
 }
 
-function boxState(finding, hidden, category) {
+function boxState(finding, hidden, category, broker) {
   const listed = finding?.result === "listed";
   const notListed = finding?.result === "not_listed";
   const removal = !!finding?.removalRequested;
@@ -83,6 +83,12 @@ function boxState(finding, hidden, category) {
     removal,
     hidden: !!hidden,
     category: category || "other",
+    crucial: !!broker?.crucial,
+    high: !!broker?.high,
+    phone: !!broker?.phone,
+    idRequired: !!broker?.idRequired,
+    paid: !!broker?.paid,
+    rank: Number.isFinite(broker?.rank) ? broker.rank : 0,
     none: !hidden && !listed && !notListed && !removal,
   };
 }
@@ -95,6 +101,11 @@ function shownFor(mode, state) {
   if (mode === "not_listed") return state.notListed;
   if (mode === "removal") return state.removal;
   if (mode === "none") return state.none;
+  if (mode === "crucial") return state.crucial;
+  if (mode === "high") return state.high;
+  if (mode === "phone") return state.phone;
+  if (mode === "id") return state.idRequired;
+  if (mode === "paid") return state.paid;
   return true;
 }
 
@@ -108,10 +119,38 @@ function tally(counts, state) {
   if (state.notListed) counts.not_listed += 1;
   if (state.removal) counts.removal += 1;
   if (state.none) counts.none += 1;
+  if (state.crucial) counts.crucial = (counts.crucial || 0) + 1;
+  if (state.high) counts.high = (counts.high || 0) + 1;
+  if (state.phone) counts.phone = (counts.phone || 0) + 1;
+  if (state.idRequired) counts.id = (counts.id || 0) + 1;
+  if (state.paid) counts.paid = (counts.paid || 0) + 1;
   counts.categories[state.category] = (counts.categories[state.category] || 0) + 1;
 }
 
-function showSelect(categories) {
+function siteMarks(broker) {
+  if (!broker || !(broker.crucial || broker.high || broker.phone || broker.idRequired || broker.paid || broker.text || broker.links?.length)) return [];
+  return [
+    broker.crucial ? el("span", { class: "pill listed" }, "Crucial") : null,
+    broker.high ? el("span", { class: "pill warn" }, "High priority") : null,
+    broker.phone ? el("span", { class: "pill idle" }, "Asks for phone") : null,
+    broker.idRequired ? el("span", { class: "pill idle" }, "Asks for ID") : null,
+    broker.paid ? el("span", { class: "pill warn" }, "Charges money") : null,
+    broker.text ? el("div", { class: "optout-note" }, broker.text) : null,
+    ...(broker.links || []).slice(0, 4).map((link) => el("div", {}, el("a", { href: link.url, target: "_blank", rel: "noreferrer" }, link.label || link.url))),
+  ];
+}
+
+function priorityModes(brokers) {
+  const modes = [];
+  if (brokers.some((broker) => broker.crucial)) modes.push(["crucial", "Crucial"]);
+  if (brokers.some((broker) => broker.high)) modes.push(["high", "High priority"]);
+  if (brokers.some((broker) => broker.phone)) modes.push(["phone", "Phone"]);
+  if (brokers.some((broker) => broker.idRequired)) modes.push(["id", "ID required"]);
+  if (brokers.some((broker) => broker.paid)) modes.push(["paid", "Paid"]);
+  return modes;
+}
+
+function showSelect(categories, priorities = []) {
   return el("select", { "aria-label": "Sort" },
     el("optgroup", { label: "Checkboxes" },
       el("option", { value: "all" }, "All"),
@@ -120,6 +159,10 @@ function showSelect(categories) {
       el("option", { value: "removal" }, "Requested removal"),
       el("option", { value: "hidden" }, "Do not show again"),
       el("option", { value: "none" }, "None checked")),
+    priorities.length
+      ? el("optgroup", { label: "This list" },
+          ...priorities.map(([value, label]) => el("option", { value, "data-label": label }, label)))
+      : null,
     el("optgroup", { label: "Category" },
       ...categories.map((category) => el("option", { value: `category:${category}` }, categoryLabel(category)))));
 }
@@ -136,6 +179,7 @@ function fillSortCounts(select, counts) {
       const category = option.value.slice("category:".length);
       option.textContent = `${categoryLabel(category)} (${counts.categories[category] || 0})`;
     }
+    else if (option.dataset.label) option.textContent = `${option.dataset.label} (${counts[option.value] || 0})`;
   }
 }
 
@@ -145,6 +189,11 @@ function sortRank(mode, state) {
   if (mode === "removal" && state.removal) return 0;
   if (mode === "hidden" && state.hidden) return 0;
   if (mode === "none" && state.none) return 0;
+  if (mode === "crucial" && state.crucial) return 0;
+  if (mode === "high" && state.high) return 0;
+  if (mode === "phone" && state.phone) return 0;
+  if (mode === "id" && state.idRequired) return 0;
+  if (mode === "paid" && state.paid) return 0;
   if (mode.startsWith("category:") && state.category === mode.slice("category:".length)) return 0;
   if (state.listed) return 1;
   if (state.removal) return 2;
@@ -261,6 +310,8 @@ async function render() {
     if (route === "/") await viewDesk();
     else if (route === "/people/new") viewPersonForm(null);
     else if (route === "/brokers") await viewBrokers();
+    else if (route === "/opt-out") await viewOptOut();
+    else if (/^\/opt-out\/[0-9a-f-]+$/i.test(route)) await viewNewReport(route.split("/")[2], optOutCheck(route.split("/")[2]));
     else if (route === "/mail") await viewMail();
     else if (/^\/people\/[0-9a-f-]+$/i.test(route)) await viewPerson(route.split("/")[2]);
     else if (/^\/people\/[0-9a-f-]+\/report$/i.test(route)) await viewNewReport(route.split("/")[2]);
@@ -438,6 +489,7 @@ async function viewPerson(id) {
     el("p", { class: "lede" }, person.emails.join(" · ")),
     el("div", { class: "row" },
       el("a", { class: "btn", href: `#/people/${id}/report` }, "Check who has them listed"),
+      el("a", { class: "btn secondary", href: `#/opt-out/${id}` }, "Check the opt-out list"),
       el("a", { class: "btn secondary", href: `#/people/${id}` , onclick: (event) => { event.preventDefault(); viewPersonForm(person); } }, "Edit details")),
     el("h2", {}, "Re-run"),
     el("p", { class: "meta" }, "The first check runs when you ask for it. A re-run checks the same sites again and emails a broker only when sending is armed."),
@@ -507,11 +559,59 @@ function privacyBlock(person, privacy) {
   );
 }
 
-async function viewNewReport(personId) {
-  const [person, brokers] = await Promise.all([
-    api(`/api/people/${personId}`),
-    api("/api/brokers"),
+function optOutCheck(personId) {
+  return {
+    kind: "optout",
+    brokersUrl: "/api/opt-out",
+    brokersFrom: (payload) => payload.brokers || [],
+    checkUrl: `/api/people/${personId}/opt-out/check`,
+  };
+}
+
+async function viewOptOut() {
+  const [list, people] = await Promise.all([
+    api("/api/opt-out"),
+    api("/api/people"),
   ]);
+  const saved = await Promise.all(people.map(async (person) => {
+    const reports = await api(`/api/people/${person.id}/reports?scope=optout`);
+    return { person, latest: reports.at(-1) || null };
+  }));
+  const searchable = (list.brokers || []).filter((broker) => broker.searchUrl).length;
+  main.replaceChildren(
+    el("h1", {}, "Opt-out list"),
+    el("p", { class: "lede" }, "Yael Writes's people-search opt-out list. The name check, the checkboxes, and the removal letters work the same way as the broker catalog. These sites stay off that list."),
+    el("p", { class: "meta" }, `${(list.brokers || []).length} sites. ${searchable} have a public name-search page. Updated ${list.updated || "from the source list"}.`),
+    el("p", { class: "meta" },
+      "From ",
+      el("a", { href: list.source, target: "_blank", rel: "noreferrer" }, "Yael Writes, Big Ass Data Broker Opt-Out List"),
+      `. ${list.license || "CC BY-NC-SA 4.0"}.`,
+      list.licenseUrl ? el("a", { href: list.licenseUrl, target: "_blank", rel: "noreferrer" }, " License") : null),
+    people.length
+      ? el("div", { class: "panel" }, saved.map(({ person, latest }) => el("div", { class: "broker-row" },
+          el("div", {},
+            el("strong", {}, person.fullName),
+            latest ? el("div", { class: "tiny" }, `Last check ${when(latest.searchedAt)} · ${latest.listed} listed`) : el("div", { class: "tiny" }, "Not checked on this list yet."),
+            el("div", { class: "row" },
+              el("a", { class: "btn", href: `#/opt-out/${person.id}` }, "Check these sites"),
+              latest ? el("a", { class: "btn secondary", href: `#/reports/${latest.id}` }, "Open the last check") : null)))))
+      : el("div", { class: "panel" },
+          el("p", {}, "Add a person first. The check uses the name on that file."),
+          el("a", { class: "btn", href: "#/people/new" }, "Add a person")),
+    ...(list.notes || []).map((note) => el("section", { class: "panel" },
+      el("h2", {}, note.title),
+      note.text ? el("div", { class: "optout-note" }, note.text) : null,
+      (note.links || []).slice(0, 8).map((link) => el("div", {}, el("a", { href: link.url, target: "_blank", rel: "noreferrer" }, link.label || link.url))))),
+  );
+}
+
+async function viewNewReport(personId, options = {}) {
+  const [person, payload] = await Promise.all([
+    api(`/api/people/${personId}`),
+    api(options.brokersUrl || "/api/brokers"),
+  ]);
+  const brokers = options.brokersFrom ? options.brokersFrom(payload) : payload;
+  const optOut = options.kind === "optout";
   const searchable = brokers.filter((broker) => broker.searchUrl && !broker.hidden);
   const hiddenCount = brokers.filter((broker) => broker.hidden).length;
   const targets = brokers;
@@ -581,6 +681,7 @@ async function viewNewReport(personId) {
         broker?.searchUrl ? null : el("span", { class: "pill idle" }, "Unsubscribe"),
         broker?.email ? el("span", { class: "pill warn" }, "Automatic email") : null,
         " ",
+        ...siteMarks(broker),
         waiting ? el("span", { class: "pill idle" }, "Checking") : answerPill(merged.result, merged.checkedUrl),
         detail ? el("div", { class: "tiny" }, detail) : null,
         merged.checkedUrl ? el("div", {}, el("a", { href: merged.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null,
@@ -591,7 +692,7 @@ async function viewNewReport(personId) {
   }
 
   const hiddenNow = new Set(brokers.filter((broker) => broker.hidden).map((broker) => broker.id));
-  const show = showSelect(categoriesIn(targets));
+  const show = showSelect(categoriesIn(targets), priorityModes(targets));
   const brokerById = new Map(targets.map((broker) => [broker.id, broker]));
   let bulk = true;
 
@@ -600,11 +701,11 @@ async function viewNewReport(personId) {
     const counts = { all: 0, listed: 0, not_listed: 0, removal: 0, hidden: 0, none: 0, categories: {} };
     const items = [...rows.entries()].map(([id, row]) => {
       const broker = brokerById.get(id);
-      const state = boxState(latest.get(id), hiddenNow.has(id), broker?.category);
+      const state = boxState(latest.get(id), hiddenNow.has(id), broker?.category, broker);
       tally(counts, state);
       return { id, row, state, name: broker?.name || id };
     });
-    items.sort((a, b) => sortRank(mode, a.state) - sortRank(mode, b.state) || a.name.localeCompare(b.name));
+    items.sort((a, b) => sortRank(mode, a.state) - sortRank(mode, b.state) || a.state.rank - b.state.rank || a.name.localeCompare(b.name));
     for (const item of items) {
       item.row.hidden = !shownFor(mode, item.state);
       list.append(item.row);
@@ -644,9 +745,11 @@ async function viewNewReport(personId) {
     }
   }
   main.replaceChildren(
-    el("p", { class: "meta" }, el("a", { href: `#/people/${personId}` }, "Back to the file")),
-    el("h1", {}, `Check ${person.fullName}`),
-    el("p", { class: "lede" }, "Every broker is in this list. Listed means that site's public name page showed a record for this name. Do not show again is a separate list."),
+    el("p", { class: "meta" }, el("a", { href: optOut ? "#/opt-out" : `#/people/${personId}` }, optOut ? "Back to the opt-out list" : "Back to the file")),
+    el("h1", {}, optOut ? `Opt-out list for ${person.fullName}` : `Check ${person.fullName}`),
+    el("p", { class: "lede" }, optOut
+      ? "These sites stay off the broker catalog. Listed means the public name page showed a record. Remove writes the same letter the catalog uses. Do not show again is a separate list."
+      : "Every broker is in this list. Listed means that site's public name page showed a record for this name. Do not show again is a separate list."),
     engineNote,
     summary,
     el("div", { class: "row" },
@@ -713,7 +816,7 @@ async function viewNewReport(personId) {
   }
 
   try {
-    const response = await fetch(`/api/people/${personId}/reports/check`, {
+    const response = await fetch(options.checkUrl || `/api/people/${personId}/reports/check`, {
       method: "POST",
       headers: { "X-OffRecord": "1" },
     });
@@ -768,12 +871,13 @@ let reportShow = "all";
 
 async function viewReport(id) {
   const report = await api(`/api/reports/${id}`);
-  const brokers = await api("/api/brokers");
+  const payload = report.scope === "optout" ? await api("/api/opt-out") : await api("/api/brokers");
+  const brokers = report.scope === "optout" ? payload.brokers : payload;
   const byId = new Map(brokers.map((broker) => [broker.id, broker]));
   const removals = await api(`/api/reports/${id}/removals`);
   const previewBox = el("div");
   const list = el("div", { class: "panel" });
-  const show = showSelect(categoriesIn(brokers));
+  const show = showSelect(categoriesIn(brokers), priorityModes(brokers));
   show.value = reportShow;
 
   function findingRow(finding) {
@@ -785,6 +889,7 @@ async function viewReport(id) {
         el("span", { class: "pill idle" }, categoryLabel(broker?.category)),
         " ",
         answerPill(finding.result, finding.checkedUrl),
+        ...siteMarks(broker),
         broker?.email ? el("span", { class: "pill warn" }, "Automatic email") : null,
         el("div", { class: "tiny" }, finding.detail || broker?.email || "No removal email. Use the opt-out page."),
         finding.checkedUrl ? el("div", {}, el("a", { href: finding.checkedUrl, target: "_blank", rel: "noreferrer" }, "Open the page")) : null,
@@ -830,11 +935,11 @@ async function viewReport(id) {
     reportShow = show.value;
     const counts = { all: 0, listed: 0, not_listed: 0, removal: 0, hidden: 0, none: 0, categories: {} };
     const items = [...rows.values()].map((item) => {
-      const state = boxState(item.finding, item.finding.hidden, byId.get(item.finding.brokerId)?.category);
+      const state = boxState(item.finding, item.finding.hidden, byId.get(item.finding.brokerId)?.category, byId.get(item.finding.brokerId));
       tally(counts, state);
       return { ...item, state };
     });
-    items.sort((a, b) => sortRank(reportShow, a.state) - sortRank(reportShow, b.state) || a.name.localeCompare(b.name));
+    items.sort((a, b) => sortRank(reportShow, a.state) - sortRank(reportShow, b.state) || a.state.rank - b.state.rank || a.name.localeCompare(b.name));
     for (const item of items) {
       item.row.hidden = !shownFor(reportShow, item.state);
       list.append(item.row);
@@ -876,9 +981,9 @@ async function viewReport(id) {
   }
 
   main.replaceChildren(
-    el("p", { class: "meta" }, el("a", { href: `#/people/${report.personId}` }, "Back to the file")),
+    el("p", { class: "meta" }, el("a", { href: report.scope === "optout" ? "#/opt-out" : `#/people/${report.personId}` }, report.scope === "optout" ? "Back to the opt-out list" : "Back to the file")),
     el("h1", {}, when(report.searchedAt)),
-    el("p", { class: "lede" }, `${report.trigger === "scheduled" ? "Scheduled re-run" : "Report"}. ${report.listed} listed, ${report.notListed} not listed, ${report.notChecked} not checked.`),
+    el("p", { class: "lede" }, `${report.scope === "optout" ? "Opt-out list. " : ""}${report.trigger === "scheduled" ? "Scheduled re-run" : "Report"}. ${report.listed} listed, ${report.notListed} not listed, ${report.notChecked} not checked.`),
     el("div", { class: "row" },
       el("button", { class: "btn secondary", type: "button", onclick: () => preview().catch((error) => previewBox.replaceChildren(banner(error.message, "error"))) }, "Read the letters"),
       el("button", { class: "btn", type: "button", onclick: () => send().catch((error) => main.prepend(banner(error.message, "error"))) }, "Record removal requests"),

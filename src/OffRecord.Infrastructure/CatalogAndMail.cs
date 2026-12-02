@@ -208,7 +208,7 @@ public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
         return brokers;
     }
 
-    private static string? CleanSearchUrl(string? value)
+    internal static string? CleanSearchUrl(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || !value.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
@@ -228,6 +228,135 @@ public sealed class BrokerCatalogImporter(IOffRecordDatabase database)
         }
 
         return template;
+    }
+}
+
+public sealed class OptOutFile
+{
+    public string? Id { get; set; }
+    public string? Source { get; set; }
+    public string? Author { get; set; }
+    public string? Updated { get; set; }
+    public string? License { get; set; }
+    public string? LicenseUrl { get; set; }
+    public List<OptOutRow> Brokers { get; set; } = [];
+    public List<OptOutNote> Notes { get; set; } = [];
+}
+
+public sealed class OptOutRow
+{
+    public string? Id { get; set; }
+    public string? Name { get; set; }
+    public string? Email { get; set; }
+    public string? Website { get; set; }
+    public string? OptOutUrl { get; set; }
+    public string? SearchUrl { get; set; }
+    public string? Region { get; set; }
+    public string? Category { get; set; }
+    public List<string> AsksFor { get; set; } = [];
+    public bool Crucial { get; set; }
+    public bool High { get; set; }
+    public bool Phone { get; set; }
+    public bool IdRequired { get; set; }
+    public bool Paid { get; set; }
+    public int Rank { get; set; }
+    public string? Text { get; set; }
+    public List<OptOutLink> Links { get; set; } = [];
+}
+
+public sealed class OptOutLink
+{
+    public string? Label { get; set; }
+    public string? Url { get; set; }
+}
+
+public sealed class OptOutNote
+{
+    public string? Id { get; set; }
+    public string? Title { get; set; }
+    public string? Text { get; set; }
+    public List<OptOutLink> Links { get; set; } = [];
+}
+
+public sealed class OptOutCatalogImporter(IOffRecordDatabase database)
+{
+    public int ImportCurrent()
+    {
+        var file = ReadFile();
+        var stamp = string.IsNullOrWhiteSpace(file.Id) ? "optout" : file.Id.Trim();
+        if (database.GetSetting("optout.id") == stamp)
+        {
+            return 0;
+        }
+
+        var brokers = ToBrokers(file);
+        database.ReplaceOptOutBrokers(brokers);
+        database.SetSetting("optout.id", stamp);
+        return brokers.Count;
+    }
+
+    public static OptOutFile ReadFile()
+    {
+        var assembly = typeof(OptOutCatalogImporter).Assembly;
+        using var stream = assembly.GetManifestResourceStream("OffRecord.Infrastructure.opt-out.json")
+            ?? throw new InvalidOperationException("The opt-out list is missing from the app.");
+        return JsonSerializer.Deserialize<OptOutFile>(stream, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+        }) ?? new OptOutFile();
+    }
+
+    public static IReadOnlyList<Broker> ReadCatalog() => ToBrokers(ReadFile());
+
+    private static IReadOnlyList<Broker> ToBrokers(OptOutFile file)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var brokers = new List<Broker>();
+        foreach (var row in file.Brokers.OrderBy(item => item.Rank))
+        {
+            var id = row.Id?.Trim() ?? "";
+            var name = row.Name?.Trim() ?? "";
+            var email = row.Email?.Trim() ?? "";
+            var optOut = MailSafety.CleanHttpUrl(row.OptOutUrl);
+            if (id.Length == 0 || name.Length == 0 || !id.StartsWith("optout-", StringComparison.OrdinalIgnoreCase) || !seen.Add(id) || (email.Length == 0 && optOut is null))
+            {
+                continue;
+            }
+
+            try
+            {
+                MailSafety.RequireHeader(name, "Broker name");
+                if (email.Length > 0)
+                {
+                    MailSafety.RequireAddress(email, "Broker email");
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                if (optOut is null)
+                {
+                    continue;
+                }
+
+                email = "";
+            }
+
+            brokers.Add(new Broker
+            {
+                Id = id,
+                Name = name,
+                Email = email,
+                Website = MailSafety.CleanHttpUrl(row.Website),
+                OptOutUrl = optOut,
+                SearchUrl = BrokerCatalogImporter.CleanSearchUrl(row.SearchUrl),
+                Region = string.IsNullOrWhiteSpace(row.Region) ? "us" : row.Region.Trim().ToLowerInvariant(),
+                Category = string.IsNullOrWhiteSpace(row.Category) ? "people-search" : row.Category.Trim().ToLowerInvariant(),
+                Roster = "optout",
+                AsksFor = (row.AsksFor ?? []).Where(LetterComposer.IsIncludedField).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            });
+        }
+
+        return brokers;
     }
 }
 

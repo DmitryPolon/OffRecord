@@ -66,8 +66,44 @@ public static class ApiEndpoints
             return Results.Ok(ScheduleJson(schedule, next));
         });
 
-        api.MapGet("/people/{id:guid}/reports", (Guid id, ReportService reports) =>
-            Results.Ok(reports.List(id).Select(ReportJson)));
+        api.MapGet("/people/{id:guid}/reports", (Guid id, string? scope, ReportService reports) =>
+            Results.Ok(reports.List(id, scope).Select(ReportJson)));
+        api.MapGet("/opt-out", (IOffRecordDatabase database) => Results.Ok(OptOutJson(database)));
+        api.MapPost("/people/{id:guid}/opt-out/check", async (Guid id, HttpContext context, ReportService reports, CancellationToken cancellationToken) =>
+        {
+            context.Response.ContentType = "application/x-ndjson; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache";
+            var write = new SemaphoreSlim(1, 1);
+            var report = await reports.CheckAsync(id, ReportTrigger.Manual, null, async (broker, finding) =>
+            {
+                var line = JsonSerializer.Serialize(new
+                {
+                    brokerId = finding.BrokerId,
+                    name = broker.Name,
+                    result = Parsing.FindingName(finding.Result),
+                    detail = finding.Detail,
+                    checkedUrl = finding.CheckedUrl,
+                }) + "\n";
+                await write.WaitAsync(cancellationToken);
+                try
+                {
+                    await context.Response.WriteAsync(line, cancellationToken);
+                    await context.Response.Body.FlushAsync(cancellationToken);
+                }
+                finally
+                {
+                    write.Release();
+                }
+            }, cancellationToken, "optout");
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new
+            {
+                reportId = report.Id,
+                scope = report.Scope,
+                listed = report.Findings.Count(finding => finding.Result == FindingResult.Listed),
+                notListed = report.Findings.Count(finding => finding.Result == FindingResult.NotListed),
+                notChecked = report.Findings.Count(finding => finding.Result == FindingResult.NotChecked),
+            }) + "\n", cancellationToken);
+        });
         api.MapPost("/people/{id:guid}/reports", (Guid id, ReportBody body, ReportService reports) =>
             Results.Ok(ReportJson(reports.FileManual(id, (body.Findings ?? []).Select(finding => new FindingInput(finding.BrokerId ?? "", finding.Result ?? "")).ToList()))));
         api.MapPost("/people/{id:guid}/reports/check", async (Guid id, HttpContext context, ReportService reports, CancellationToken cancellationToken) =>
@@ -274,6 +310,59 @@ public static class ApiEndpoints
         card.NextRun,
     };
 
+    private static object OptOutJson(IOffRecordDatabase database)
+    {
+        var file = OptOutCatalogImporter.ReadFile();
+        var hidden = HiddenBrokers.Read(database);
+        var saved = database.ListBrokers()
+            .Where(broker => string.Equals(broker.Roster, "optout", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(broker => broker.Id, StringComparer.OrdinalIgnoreCase);
+        var brokers = file.Brokers
+            .Where(row => row.Id is not null && saved.ContainsKey(row.Id))
+            .OrderBy(row => row.Rank)
+            .Select(row =>
+            {
+                var broker = saved[row.Id!];
+                return new
+                {
+                    broker.Id,
+                    broker.Name,
+                    broker.Email,
+                    broker.Website,
+                    broker.OptOutUrl,
+                    broker.SearchUrl,
+                    broker.Region,
+                    broker.Category,
+                    broker.Custom,
+                    hidden = hidden.Contains(broker.Id),
+                    row.Crucial,
+                    row.High,
+                    row.Phone,
+                    row.IdRequired,
+                    row.Paid,
+                    row.Rank,
+                    text = row.Text ?? "",
+                    links = row.Links.Select(link => new { label = link.Label ?? link.Url, url = link.Url }),
+                };
+            });
+        return new
+        {
+            file.Source,
+            file.Author,
+            file.Updated,
+            file.License,
+            file.LicenseUrl,
+            brokers,
+            notes = file.Notes.Select(note => new
+            {
+                note.Id,
+                note.Title,
+                text = note.Text ?? "",
+                links = note.Links.Select(link => new { label = link.Label ?? link.Url, url = link.Url }),
+            }),
+        };
+    }
+
     private static object BrokerJson(Broker broker, bool hidden = false) => new
     {
         broker.Id,
@@ -295,6 +384,7 @@ public static class ApiEndpoints
         report.SearchedAt,
         report.SlotDate,
         trigger = Parsing.ReportTriggerName(report.Trigger),
+        scope = string.IsNullOrWhiteSpace(report.Scope) ? "catalog" : report.Scope,
         listed = report.Findings.Count(finding => finding.Result == FindingResult.Listed),
         notListed = report.Findings.Count(finding => finding.Result == FindingResult.NotListed),
         notChecked = report.Findings.Count(finding => finding.Result == FindingResult.NotChecked),

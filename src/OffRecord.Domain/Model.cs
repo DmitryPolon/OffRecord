@@ -83,6 +83,7 @@ public sealed record Broker
     public required string Region { get; init; }
     public required string Category { get; init; }
     public bool Custom { get; init; }
+    public string Roster { get; init; } = "catalog";
     public IReadOnlyList<string> AsksFor { get; init; } = [];
 }
 
@@ -102,6 +103,7 @@ public sealed record SearchReport
     public required DateTimeOffset SearchedAt { get; init; }
     public DateOnly? SlotDate { get; init; }
     public required ReportTrigger Trigger { get; init; }
+    public string Scope { get; init; } = "catalog";
     public required IReadOnlyList<SearchFinding> Findings { get; init; }
 
     public IEnumerable<SearchFinding> Listed =>

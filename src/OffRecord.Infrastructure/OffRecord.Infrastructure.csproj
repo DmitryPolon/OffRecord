@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\..\data\catalog.json" Link="Seed\catalog.json" LogicalName="OffRecord.Infrastructure.catalog.json" />
+    <EmbeddedResource Include="..\..\data\opt-out.json" Link="Seed\opt-out.json" LogicalName="OffRecord.Infrastructure.opt-out.json" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -133,7 +133,8 @@ public sealed class PeopleService(IOffRecordDatabase database)
 
 public sealed class BrokerService(IOffRecordDatabase database)
 {
-    public IReadOnlyList<Broker> List() => database.ListBrokers();
+    public IReadOnlyList<Broker> List() =>
+        database.ListBrokers().Where(broker => !string.Equals(broker.Roster, "optout", StringComparison.OrdinalIgnoreCase)).ToList();
 
     public Broker Add(BrokerInput input)
     {
@@ -251,12 +252,16 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
         ReportTrigger trigger,
         DateOnly? slot,
         Func<Broker, SearchFinding, Task>? onChecked,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string roster = "catalog")
     {
         var person = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
         var hidden = HiddenBrokers.Read(database);
+        var wanted = string.IsNullOrWhiteSpace(roster) ? "catalog" : roster.Trim().ToLowerInvariant();
         var brokers = database.ListBrokers()
-            .Where(broker => !string.IsNullOrWhiteSpace(broker.SearchUrl) && !hidden.Contains(broker.Id))
+            .Where(broker => string.Equals(broker.Roster, wanted, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(broker.SearchUrl)
+                && !hidden.Contains(broker.Id))
             .ToList();
         var findings = new SearchFinding[brokers.Count];
         await Parallel.ForEachAsync(
@@ -286,6 +291,7 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
             SearchedAt = clock.UtcNow,
             SlotDate = slot,
             Trigger = trigger,
+            Scope = wanted,
             Findings = findings,
         };
         database.SaveReport(report);
@@ -309,10 +315,10 @@ public sealed class ReportService(IOffRecordDatabase database, IClock clock, IBr
 
     public SearchReport Get(Guid id) => database.FindReport(id) ?? throw new AppException("That report is not on file.", 404);
 
-    public IReadOnlyList<SearchReport> List(Guid personId)
+    public IReadOnlyList<SearchReport> List(Guid personId, string? scope = null)
     {
         _ = database.FindPerson(personId) ?? throw new AppException("That person is not on file.", 404);
-        return database.ListReports(personId);
+        return database.ListReports(personId, scope == "optout" ? "optout" : "catalog");
     }
 
     private IReadOnlyList<SearchFinding> Normalize(IReadOnlyList<FindingInput> findings)
